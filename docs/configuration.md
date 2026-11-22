@@ -14,8 +14,9 @@ A missing file, invalid JSON, a wrong type or an unknown key is ignored and the 
 | Key | Default | What it does |
 |---|---|---|
 | `mode` | `"enforce"` | `enforce` denies work tools in the main session. `remind` only reminds. `off` turns off the lock and the reminders; the handoff still works. |
-| `lang` | `"auto"` | `auto`, `en` or `pt-BR`. Case does not matter: `pt`, `pt-BR`, `pt_BR` and `pt-*` mean pt-BR; `en`, `en-*` and `en_*` mean English. `SYNC_RELAY_LANG` wins only when it is one of these. `auto` reads `LC_ALL`, `LC_MESSAGES`, `LANG`, then the system locale (the band reads only the system locale): `pt` is pt-BR, everything else is English. |
-| `threshold_tokens` | `150000` (when absent) | The `D` in the switch point rule (see [how-it-works.md](how-it-works.md)). Must be above 0. The mod accepts 5,000 to 900,000. |
+| `lang` | `"auto"` | `auto`, `en`, `pt-BR` or `es`. Case does not matter: `pt`, `pt-BR`, `pt_BR` and `pt-*` mean pt-BR; `es`, `es-*` and `es_*` mean Spanish; `en`, `en-*` and `en_*` mean English. `SYNC_RELAY_LANG` wins only when it is one of these. Order: `SYNC_RELAY_LANG`, then `lang` (anything else, `auto` included, is skipped), then the `language` of Claude Code, then the system. The `language` key is read from `.claude/settings.local.json`, then `.claude/settings.json` in the project folder, then `settings.json` in `CLAUDE_CONFIG_DIR` (or `~/.claude`), as Claude Code itself ranks them: the first file that sets it wins. Its value is a free name, so `portuguese`, `Português`, `pt-BR` all mean pt-BR, `spanish`, `español`, `es` mean Spanish, `english`, `en` mean English (a name containing `port`, `span` or `espa`, `engl` also counts); any other language falls to the system. Codex has no such key, so it skips that step. The system step reads `LC_ALL`, `LC_MESSAGES`, `LANG`, then the system locale (the band reads only the locale): `pt` is pt-BR, `es` is Spanish, everything else is English. |
+| `threshold_tokens` | absent | The `D` in the switch point rule (see [how-it-works.md](how-it-works.md)). Must be a whole number above 0, the same in the core and the band (the cap before compaction still applies; only `SYNC_RELAY_THRESHOLD` is limited to 5,000 to 900,000). When you write it, it wins over the learned point. Without it, `D` is the learned point (`adaptive`), else 150,000. |
+| `adaptive` | `true` | Learn `D` from your own transcripts (numbers only, on your machine). `false` turns the learner off: nothing is read or written and `learned.json` is ignored, so `D` is `threshold_tokens` or 150,000, the rule of 0.1.1. |
 | `button` | `true` | Show the fixed button `sync_relay auto: on/off` (Claude Code). `/relay button` changes it and is remembered between sessions; the config value only counts while that choice is not stored. The status line is always shown. |
 | `auto` | `false` (when absent) | Optional. Start with the automatic switch on (Claude Code). Without it, auto starts off. `/relay auto` is remembered between sessions and wins over this key; the config value only counts while nothing is stored. `SYNC_RELAY_AUTO` (one session) wins over both. |
 | `handoff_dir` | `""` | Absolute folder for handoffs. Empty means the default (below). `~` at the start means your home folder. Windows needs a drive (`C:\` or `C:/`) or a network path (`\\server\share`); macOS and Linux need a leading `/`. A relative path, a path with a `..` segment, or a folder the plugin cannot use falls back to the default. The core and the band apply the same rule. On macOS and Linux the plugin does not change the permissions of a folder you configure. |
@@ -90,6 +91,14 @@ The mode is a small file `_modo-<key>.txt` in the handoff folder. The key is `p<
 | `hard` | `general-purpose`, opus, high | `worker`, high |
 | `plan` | `general-purpose`, opus, xhigh | `worker`, high |
 
+## The learned point
+
+With `adaptive` on (the default), `D` is learned per person and per CLI. Precedence, the same in the core and the mod: `SYNC_RELAY_THRESHOLD` (one session) > `threshold_tokens` written in the config > the learned point > 150,000. While there is not enough history (no growth level reached by 8 sessions) the learned point does not exist and 150,000 applies; `/relay status` says so.
+
+- Where: `%LOCALAPPDATA%\sync_relay\` on Windows, `$XDG_STATE_HOME/sync_relay/` (else `~/.local/state/sync_relay/`) elsewhere: `learned.json`, the folder `stats` (one small file per transcript) and, while it runs, `learn.lock` (it holds its owner's id; only the owner deletes it), `salt` (a random value for the project hash, never leaves the machine). Never in `handoff_dir`.
+- How it learns: a little at each session start of the main interactive session, in a separate background process that starts after the hook has answered (the session never waits for it; one at a time, 20 seconds at most each; the rest is read at the next start), and all at once with `relay learn` (type it as a message in Claude Code or Codex; it takes the same lock, runs for 5 seconds at most and answers that another learner is running if the lock is held; in the Claude Code mod, `/relay learn` sends it). From a terminal: `python3 sync_relay.py learn [claude|codex]` (the script is in the plugin's `scripts` folder) reads everything and prints numbers only. The history it can see is what the CLI keeps (30 days by default in Claude Code); the numbers it keeps expire after 90 days, at most 300 transcripts per CLI.
+- Start over or stop: delete the folder `stats` and the file `learned.json`, or set `"adaptive": false`.
+
 ## Environment variables
 
 They win over the file, but not over a mode you set with `/relay off|remind|on` in the open session.
@@ -97,7 +106,7 @@ They win over the file, but not over a mode you set with `/relay off|remind|on` 
 | Variable | Values |
 |---|---|
 | `SYNC_RELAY_MODE` | `off`, `remind`, `enforce`, `force`. `force` treats every session as interactive; for testing. |
-| `SYNC_RELAY_LANG` | `auto`, `en`, `pt-BR` |
+| `SYNC_RELAY_LANG` | `auto`, `en`, `pt-BR`, `es` |
 | `SYNC_RELAY_CONFIG` | Path of another config file. |
 | `SYNC_RELAY_AUTO` | `1` or `0`. Claude Code only, one session. |
 | `SYNC_RELAY_THRESHOLD` | `150k` or `150000`. Claude Code only, one session. |

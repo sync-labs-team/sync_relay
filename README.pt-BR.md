@@ -2,7 +2,7 @@
 
 [English](README.md) | Português | [Español](README.es.md)
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.2.1](https://img.shields.io/badge/version-0.2.1-informational) ![CLI: Claude Code | Codex (untested)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(n%C3%A3o%20testado)-lightgrey)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (untested)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(n%C3%A3o%20testado)-lightgrey)
 
 Mantém a sessão principal só na orquestração, manda o trabalho para subagentes e passa uma sessão longa para uma nova, com um arquivo de passagem, antes de o contexto ficar caro.
 
@@ -47,12 +47,13 @@ No Claude Code, `/relay` faz os passos 2 e 3 por você, e `/relay auto` faz sozi
 |---|---|
 | `/relay` | Grava a passagem e abre a sessão nova agora (Claude Code). |
 | `/relay auto` | Liga ou desliga a troca automática. Lembra entre sessões. |
-| `/relay button` | Mostra ou esconde o botão fixo `sync_relay auto: ligado/desligado` (en: `on/off`). Lembra entre sessões. A linha de estado fica. |
+| `/relay button` | Mostra ou esconde o botão fixo `sync_relay auto: ligado/desligado` (en: `on/off`; es: `activado/desactivado`). Lembra entre sessões. A linha de estado fica. |
 | `/relay status` | Modo da trava e de onde vem (esta sessão, `SYNC_RELAY_MODE`, arquivo de configuração, padrão), auto, contexto atual, ponto de troca e a origem dele, pasta das passagens. |
+| `/relay learn` | Lê seu histórico agora e aprende o ponto de troca (o mesmo que mandar a mensagem `relay learn`, que também vale no Codex). |
 | `/relay off` | Trava e lembretes desligados SÓ nesta sessão. Sem reiniciar. |
 | `/relay remind` | Só o lembrete nesta sessão; nada é bloqueado. |
 | `/relay on` | A trava de volta nesta sessão. |
-| `relay` | A mensagem inteira. Igual a `/relay`, e é o jeito no Codex (depois `/new`). |
+| `relay` | A mensagem inteira. Igual a `/relay`, e é o jeito no Codex (depois `/new`) ou no Claude Code sem o mod. |
 | `relay off`, `relay remind`, `relay on` | A mensagem inteira (maiúsculas não importam, `/` no começo vale). Igual aos três comandos acima; é o jeito sem o mod e no Codex. Vem da sua mensagem, nunca de uma chamada de ferramenta; um prompt agendado (`/loop`) não se distingue de um digitado por você. |
 
 Qualquer outro argumento mostra o uso. A linha de estado, ao lado da sua, fica assim: `sync-relay: auto desligado · 45k de 150k` (ou `medindo`, `trocando…`).
@@ -72,10 +73,11 @@ Um arquivo JSON para as duas CLIs: `%APPDATA%\sync_relay\config.json` no Windows
 | Chave | Padrão | O que faz |
 |---|---|---|
 | `mode` | `enforce` | `enforce` bloqueia ferramentas de trabalho na sessão principal, `remind` só lembra, `off` não faz nenhum dos dois. |
-| `threshold_tokens` | `150000` | Teto do crescimento que dispara a troca. |
+| `threshold_tokens` | aprendido (150000 até haver histórico) | Crescimento fixo que dispara a troca; escrito, vale mais que o aprendido. |
+| `adaptive` | `true` | Aprende do seu próprio histórico o crescimento que dispara a troca (só números, local). `false` volta à regra fixa. |
 | `button` | `true` | Mostrar o botão fixo (Claude Code). |
 | `auto` | `false` | Começar com a troca automática ligada (Claude Code). |
-| `lang` | `auto` | `auto`, `en` ou `pt-BR`. |
+| `lang` | `auto` | `auto`, `en`, `pt-BR` ou `es`. Com `auto` o idioma segue a chave `language` do Claude Code e depois o sistema. Ordem e detalhes: [docs/configuration.md](docs/configuration.md). |
 | `handoff_dir` | por usuário | Onde ficam os arquivos de passagem. |
 | `routing` | veja os docs | Agente, modelo e esforço por camada e por CLI. |
 | `allow_reads` | `true` | `false` desliga a exceção de leitura abaixo. |

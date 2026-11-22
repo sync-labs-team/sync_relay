@@ -230,7 +230,121 @@
       ]
     }
   },
+  "claude_language": [
+    [
+      "portuguese",
+      "pt-BR"
+    ],
+    [
+      "Português",
+      "pt-BR"
+    ],
+    [
+      "PORTUGUÊS (Brasil)",
+      "pt-BR"
+    ],
+    [
+      "pt",
+      "pt-BR"
+    ],
+    [
+      "pt-BR",
+      "pt-BR"
+    ],
+    [
+      "english",
+      "en"
+    ],
+    [
+      "English",
+      "en"
+    ],
+    [
+      "en-US",
+      "en"
+    ],
+    [
+      "en",
+      "en"
+    ],
+    [
+      "spanish",
+      "es"
+    ],
+    [
+      "  Spanish ",
+      "es"
+    ],
+    [
+      "español",
+      "es"
+    ],
+    [
+      "Espanol",
+      "es"
+    ],
+    [
+      "es",
+      "es"
+    ],
+    [
+      "es-MX",
+      "es"
+    ],
+    [
+      "japanese",
+      "next"
+    ],
+    [
+      "日本語",
+      "next"
+    ],
+    [
+      "french",
+      "next"
+    ],
+    [
+      "klingon",
+      "next"
+    ],
+    [
+      "estonian",
+      "next"
+    ],
+    [
+      "ptx",
+      "next"
+    ],
+    [
+      "",
+      "next"
+    ]
+  ],
   "lang": [
+    [
+      "es",
+      "es"
+    ],
+    [
+      "ES",
+      "es"
+    ],
+    [
+      "es-MX",
+      "es"
+    ],
+    [
+      "es_AR",
+      "es"
+    ],
+    [
+      "esp",
+      "locale"
+    ],
+    [
+      "spanish",
+      "locale"
+    ],
     [
       "pt",
       "pt-BR"
@@ -775,5 +889,296 @@
         "switch": 180000
       }
     ]
+  },
+  "adaptive_cases": {
+    "_comment": "v0.3. learned_valid: contents of learned.json for a CLI -> the D (growth above the floor) it gives, or null when ignored; valid = JSON object with v the integer 1 (not a string or boolean), an entry named after the CLI with d a positive integer (JSON integer, no fraction) up to 10000000 (integrity only: the learned point has no range) and n an integer >= 8. precedence: D = SYNC_RELAY_THRESHOLD (band, one session; already parsed, null = unset) > threshold_tokens written in the config (valid, null = absent) > valid learned entry (only when adaptive is not false) > 150000; origin: env, config, learned, default. learned_path: where learned.json lives: the folder that holds the handoffs folder, then learned.json (the stats folder sits beside it). config_threshold: threshold_tokens as written in config.json -> the D the core and the band both take, or null when ignored; any positive whole number counts, with no range (the band's 5k-900k is only for its env var). A whole number written with a zero fraction (140000.0) is an integer, in learned.json too.",
+    "learned_valid": [
+      {
+        "name": "valid_claude",
+        "cli": "claude",
+        "text": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "d": 140000
+      },
+      {
+        "name": "valid_codex",
+        "cli": "codex",
+        "text": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "d": 90000
+      },
+      {
+        "name": "cli_without_entry",
+        "cli": "claude",
+        "text": "{\"v\":1,\"em\":1,\"codex\":{\"d\":90000,\"n\":9}}",
+        "d": null
+      },
+      {
+        "name": "wrong_version_number",
+        "cli": "claude",
+        "text": "{\"v\":2,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "d": null
+      },
+      {
+        "name": "version_as_string",
+        "cli": "claude",
+        "text": "{\"v\":\"1\",\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "d": null
+      },
+      {
+        "name": "version_true",
+        "cli": "claude",
+        "text": "{\"v\":true,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "d": null
+      },
+      {
+        "name": "d_not_integer",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 140000.5, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_string",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": \"140000\", \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_zero",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 0, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_negative",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": -5, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_too_large",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 10000001, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_true",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": true, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_small_but_positive",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 10000, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": 10000
+      },
+      {
+        "name": "n_below_8",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 140000, \"n\": 7, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "n_exactly_8",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 140000, \"n\": 8, \"fonte\": \"aprendido\"}}",
+        "d": 140000
+      },
+      {
+        "name": "n_missing",
+        "cli": "claude",
+        "text": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000}}",
+        "d": null
+      },
+      {
+        "name": "n_not_integer",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 140000, \"n\": 8.5, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "entry_not_object",
+        "cli": "claude",
+        "text": "{\"v\":1,\"em\":1,\"claude\":5}",
+        "d": null
+      },
+      {
+        "name": "broken_json",
+        "cli": "claude",
+        "text": "{",
+        "d": null
+      },
+      {
+        "name": "empty",
+        "cli": "claude",
+        "text": "",
+        "d": null
+      },
+      {
+        "name": "array",
+        "cli": "claude",
+        "text": "[]",
+        "d": null
+      },
+      {
+        "name": "whole_floats",
+        "cli": "claude",
+        "text": "{\"v\":1.0,\"claude\":{\"d\":140000.0,\"n\":23.0}}",
+        "d": 140000
+      },
+      {
+        "name": "d_fraction_n_float",
+        "cli": "claude",
+        "text": "{\"v\":1,\"claude\":{\"d\":140000.5,\"n\":23.0}}",
+        "d": null
+      }
+    ],
+    "precedence": [
+      {
+        "name": "env_wins",
+        "env_band": 90000,
+        "config_threshold": 120000,
+        "learned": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 90000,
+        "origin": "env"
+      },
+      {
+        "name": "written_config_beats_learned",
+        "env_band": null,
+        "config_threshold": 120000,
+        "learned": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 120000,
+        "origin": "config"
+      },
+      {
+        "name": "learned_when_nothing_written",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 140000,
+        "origin": "learned"
+      },
+      {
+        "name": "adaptive_false_ignores_learned",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "cli": "claude",
+        "adaptive": false,
+        "d": 150000,
+        "origin": "default"
+      },
+      {
+        "name": "adaptive_false_keeps_written_config",
+        "env_band": null,
+        "config_threshold": 120000,
+        "learned": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "cli": "claude",
+        "adaptive": false,
+        "d": 120000,
+        "origin": "config"
+      },
+      {
+        "name": "invalid_learned_falls_to_default",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 140000, \"n\": 7, \"fonte\": \"aprendido\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 150000,
+        "origin": "default"
+      },
+      {
+        "name": "no_file_default",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": null,
+        "cli": "claude",
+        "adaptive": true,
+        "d": 150000,
+        "origin": "default"
+      },
+      {
+        "name": "env_without_adaptive",
+        "env_band": 80000,
+        "config_threshold": null,
+        "learned": null,
+        "cli": "claude",
+        "adaptive": false,
+        "d": 80000,
+        "origin": "env"
+      }
+    ],
+    "config_threshold": [
+      {
+        "name": "min_range_below",
+        "json": "{\"threshold_tokens\":1000}",
+        "d": 1000
+      },
+      {
+        "name": "above_band_range",
+        "json": "{\"threshold_tokens\":2000000}",
+        "d": 2000000
+      },
+      {
+        "name": "normal",
+        "json": "{\"threshold_tokens\":120000}",
+        "d": 120000
+      },
+      {
+        "name": "zero",
+        "json": "{\"threshold_tokens\":0}",
+        "d": null
+      },
+      {
+        "name": "negative",
+        "json": "{\"threshold_tokens\":-5}",
+        "d": null
+      },
+      {
+        "name": "string",
+        "json": "{\"threshold_tokens\":\"150000\"}",
+        "d": null
+      },
+      {
+        "name": "fraction",
+        "json": "{\"threshold_tokens\":150000.5}",
+        "d": null
+      },
+      {
+        "name": "bool",
+        "json": "{\"threshold_tokens\":true}",
+        "d": null
+      }
+    ],
+    "learned_path": {
+      "windows": {
+        "env": {
+          "LOCALAPPDATA": "C:\\Users\\alice\\AppData\\Local"
+        },
+        "home": "C:\\Users\\alice",
+        "expected": "C:\\Users\\alice\\AppData\\Local\\sync_relay\\learned.json",
+        "stats": "C:\\Users\\alice\\AppData\\Local\\sync_relay\\stats"
+      },
+      "posix_xdg": {
+        "env": {
+          "XDG_STATE_HOME": "/home/alice/.state"
+        },
+        "home": "/home/alice",
+        "expected": "/home/alice/.state/sync_relay/learned.json",
+        "stats": "/home/alice/.state/sync_relay/stats"
+      },
+      "posix_home": {
+        "env": {},
+        "home": "/home/alice",
+        "expected": "/home/alice/.local/state/sync_relay/learned.json",
+        "stats": "/home/alice/.local/state/sync_relay/stats"
+      }
+    }
   }
 }

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0 (not published)
+
+Switch point learned per person
+- `D` (growth above the floor where switching pays) is learned from your own transcripts, per CLI, instead of the fixed 150,000. It is the smallest growth, in steps of 10,000, where 3 of 4 sessions that reached it (25th percentile) still made enough responses to pay for the switch. There is no minimum or maximum of its own: the only cap is the one before auto-compaction, `0.8 x (C - floor)`.
+- The cost of a switch is measured, not assumed: the floor and the opening cost come from each session's first response (any CLI, never from files), the savings from your cache hit and miss rate, and the cost of the first turns after a handoff from the sessions that continued another one (tokens in the first 5 responses against that session's own rhythm). Prices come from the providers' pages (checked 20 Nov 2026), in `docs/how-it-works.md`.
+- It learns from history that already exists: a little at each session start, in a detached background process started after the hook answered (one at a time, 20 seconds at most each; the session start does not wait for it) and all at once with `relay learn` (a message, works in both CLIs), `/relay learn` (Claude Code) or `python3 sync_relay.py learn [claude|codex]`.
+- `adaptive` (default `true`) in the config; `false` returns to the 0.1.1 rule and nothing is read or written. Precedence: `SYNC_RELAY_THRESHOLD` > `threshold_tokens` written > learned > 150,000. Without enough history (8 sessions at some growth level) the rule of 0.1.1 applies.
+- `/relay status` shows where the point came from (for example `learned from 23 sessions`) and the measured handoff cost, or that there is none to measure yet. The `Stop` warning says `learned from N sessions`.
+- Privacy: only numbers, hashes and timestamps are kept, in `learned.json` and `stats/` beside the handoffs folder; nothing leaves the machine; delete both to forget. The project hash is SHA-256 (16 hex digits) of a random local salt and the folder name, so a list of folder names cannot confirm a project.
+- Codex without `model_auto_compact_token_limit`: when switching never paid off there is no guard to wait for, so the 0.1.1 rule applies (`relay learn` says so).
+- One ranking (mtime of the transcript) decides what is read and what is kept, so a transcript already read is not read again, even with more than 300 in 90 days. `relay learn` and `learn` take the learner lock (5 seconds at most inside the hook); a learner deletes only its own lock; `*.tmp` older than 10 minutes are cleaned; a Codex rollout without a valid first line is ignored.
+- Session start cost, measured with 300 synthetic transcripts (319 MB) and 60 real hook runs: the 90th percentile is 0.04 to 0.07 s above 0.1.1 (0.215 and 0.242 s against 0.150 and 0.202 s), also while it is still learning. Reading the history in the hook itself took up to 2.2 s.
+- Not published until the cost model is checked by a second reviewer.
+
+Language follows the CLI, Spanish, and an intro that teaches
+- Language order is now: `SYNC_RELAY_LANG`, `lang` in the config (`auto` or an unknown value is skipped), the `language` setting of Claude Code, then the system. `language` is read from `.claude/settings.local.json`, `.claude/settings.json` (project) and `settings.json` of `CLAUDE_CONFIG_DIR` or `~/.claude`, in Claude Code's own order; its value is a free name (`portuguese`, `Português`, `pt-BR`, `español`, `english`...) and an unknown one falls to the system. Codex has no such key and skips the step. Core and mod share the cases in `tests/vectors/paths.json`.
+- Spanish (`es`) in the core messages (`messages/es.json`) and in the mod (the word for a handoff is `relevo`); the system locale `es*` or `Spanish_*` now picks it too.
+- The first-install intro of the mod is four short lines: `The main session only delegates to subagents.`, then `/relay`, `/relay auto` and `/relay status` in one sentence each (English, Portuguese and Spanish). It still shows once, with `Got it` / `Entendi` / `Entendido` and the auto switch button (`Turn auto on` or `Turn auto off`).
+
+Tests: 191 for the hooks and script, 219 for the mod.
+
 ## 0.2.1
 
 Fixes asked for by someone who used it (a session that ran a repository's CI)

@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { compactacao, CONTAGEM_S, configFile, defaultHandoffDir, deveAvisar, janela1m, LIMIAR_ACIMA, nomeArquivo, parseConfig, pontoDeTroca, resolveLang, slug, TETO_ESCRITA_MS } from './hooks/register'
+import { MSG, arquivoAprendido, compactacao, CONTAGEM_S, configFile, defaultHandoffDir, deveAvisar, escolherLimiar, janela1m, LIMIAR_ACIMA, limiarAprendido, nomeArquivo, parseConfig, pontoDeTroca, resolveLang, slug, TETO_ESCRITA_MS } from './hooks/register'
 
 // Existing assertions use the pt-BR wording: pin the language (the test host locale is not stable).
 const pt = (on: any) => on('env.get', (_: any, e: any) => ({ value: e.name === 'SYNC_RELAY_LANG' ? 'pt-BR' : undefined }))
@@ -238,7 +238,121 @@ const vectors = {
       ]
     }
   },
+  "claude_language": [
+    [
+      "portuguese",
+      "pt-BR"
+    ],
+    [
+      "Português",
+      "pt-BR"
+    ],
+    [
+      "PORTUGUÊS (Brasil)",
+      "pt-BR"
+    ],
+    [
+      "pt",
+      "pt-BR"
+    ],
+    [
+      "pt-BR",
+      "pt-BR"
+    ],
+    [
+      "english",
+      "en"
+    ],
+    [
+      "English",
+      "en"
+    ],
+    [
+      "en-US",
+      "en"
+    ],
+    [
+      "en",
+      "en"
+    ],
+    [
+      "spanish",
+      "es"
+    ],
+    [
+      "  Spanish ",
+      "es"
+    ],
+    [
+      "español",
+      "es"
+    ],
+    [
+      "Espanol",
+      "es"
+    ],
+    [
+      "es",
+      "es"
+    ],
+    [
+      "es-MX",
+      "es"
+    ],
+    [
+      "japanese",
+      "next"
+    ],
+    [
+      "日本語",
+      "next"
+    ],
+    [
+      "french",
+      "next"
+    ],
+    [
+      "klingon",
+      "next"
+    ],
+    [
+      "estonian",
+      "next"
+    ],
+    [
+      "ptx",
+      "next"
+    ],
+    [
+      "",
+      "next"
+    ]
+  ],
   "lang": [
+    [
+      "es",
+      "es"
+    ],
+    [
+      "ES",
+      "es"
+    ],
+    [
+      "es-MX",
+      "es"
+    ],
+    [
+      "es_AR",
+      "es"
+    ],
+    [
+      "esp",
+      "locale"
+    ],
+    [
+      "spanish",
+      "locale"
+    ],
     [
       "pt",
       "pt-BR"
@@ -783,6 +897,297 @@ const vectors = {
         "switch": 180000
       }
     ]
+  },
+  "adaptive_cases": {
+    "_comment": "v0.3. learned_valid: contents of learned.json for a CLI -> the D (growth above the floor) it gives, or null when ignored; valid = JSON object with v the integer 1 (not a string or boolean), an entry named after the CLI with d a positive integer (JSON integer, no fraction) up to 10000000 (integrity only: the learned point has no range) and n an integer >= 8. precedence: D = SYNC_RELAY_THRESHOLD (band, one session; already parsed, null = unset) > threshold_tokens written in the config (valid, null = absent) > valid learned entry (only when adaptive is not false) > 150000; origin: env, config, learned, default. learned_path: where learned.json lives: the folder that holds the handoffs folder, then learned.json (the stats folder sits beside it). config_threshold: threshold_tokens as written in config.json -> the D the core and the band both take, or null when ignored; any positive whole number counts, with no range (the band's 5k-900k is only for its env var). A whole number written with a zero fraction (140000.0) is an integer, in learned.json too.",
+    "learned_valid": [
+      {
+        "name": "valid_claude",
+        "cli": "claude",
+        "text": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "d": 140000
+      },
+      {
+        "name": "valid_codex",
+        "cli": "codex",
+        "text": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "d": 90000
+      },
+      {
+        "name": "cli_without_entry",
+        "cli": "claude",
+        "text": "{\"v\":1,\"em\":1,\"codex\":{\"d\":90000,\"n\":9}}",
+        "d": null
+      },
+      {
+        "name": "wrong_version_number",
+        "cli": "claude",
+        "text": "{\"v\":2,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "d": null
+      },
+      {
+        "name": "version_as_string",
+        "cli": "claude",
+        "text": "{\"v\":\"1\",\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "d": null
+      },
+      {
+        "name": "version_true",
+        "cli": "claude",
+        "text": "{\"v\":true,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "d": null
+      },
+      {
+        "name": "d_not_integer",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 140000.5, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_string",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": \"140000\", \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_zero",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 0, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_negative",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": -5, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_too_large",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 10000001, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_true",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": true, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "d_small_but_positive",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 10000, \"n\": 23, \"fonte\": \"aprendido\"}}",
+        "d": 10000
+      },
+      {
+        "name": "n_below_8",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 140000, \"n\": 7, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "n_exactly_8",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 140000, \"n\": 8, \"fonte\": \"aprendido\"}}",
+        "d": 140000
+      },
+      {
+        "name": "n_missing",
+        "cli": "claude",
+        "text": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000}}",
+        "d": null
+      },
+      {
+        "name": "n_not_integer",
+        "cli": "claude",
+        "text": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 140000, \"n\": 8.5, \"fonte\": \"aprendido\"}}",
+        "d": null
+      },
+      {
+        "name": "entry_not_object",
+        "cli": "claude",
+        "text": "{\"v\":1,\"em\":1,\"claude\":5}",
+        "d": null
+      },
+      {
+        "name": "broken_json",
+        "cli": "claude",
+        "text": "{",
+        "d": null
+      },
+      {
+        "name": "empty",
+        "cli": "claude",
+        "text": "",
+        "d": null
+      },
+      {
+        "name": "array",
+        "cli": "claude",
+        "text": "[]",
+        "d": null
+      },
+      {
+        "name": "whole_floats",
+        "cli": "claude",
+        "text": "{\"v\":1.0,\"claude\":{\"d\":140000.0,\"n\":23.0}}",
+        "d": 140000
+      },
+      {
+        "name": "d_fraction_n_float",
+        "cli": "claude",
+        "text": "{\"v\":1,\"claude\":{\"d\":140000.5,\"n\":23.0}}",
+        "d": null
+      }
+    ],
+    "precedence": [
+      {
+        "name": "env_wins",
+        "env_band": 90000,
+        "config_threshold": 120000,
+        "learned": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 90000,
+        "origin": "env"
+      },
+      {
+        "name": "written_config_beats_learned",
+        "env_band": null,
+        "config_threshold": 120000,
+        "learned": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 120000,
+        "origin": "config"
+      },
+      {
+        "name": "learned_when_nothing_written",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 140000,
+        "origin": "learned"
+      },
+      {
+        "name": "adaptive_false_ignores_learned",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "cli": "claude",
+        "adaptive": false,
+        "d": 150000,
+        "origin": "default"
+      },
+      {
+        "name": "adaptive_false_keeps_written_config",
+        "env_band": null,
+        "config_threshold": 120000,
+        "learned": "{\"v\":1,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
+        "cli": "claude",
+        "adaptive": false,
+        "d": 120000,
+        "origin": "config"
+      },
+      {
+        "name": "invalid_learned_falls_to_default",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": "{\"v\": 1, \"em\": 1, \"claude\": {\"d\": 140000, \"n\": 7, \"fonte\": \"aprendido\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 150000,
+        "origin": "default"
+      },
+      {
+        "name": "no_file_default",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": null,
+        "cli": "claude",
+        "adaptive": true,
+        "d": 150000,
+        "origin": "default"
+      },
+      {
+        "name": "env_without_adaptive",
+        "env_band": 80000,
+        "config_threshold": null,
+        "learned": null,
+        "cli": "claude",
+        "adaptive": false,
+        "d": 80000,
+        "origin": "env"
+      }
+    ],
+    "config_threshold": [
+      {
+        "name": "min_range_below",
+        "json": "{\"threshold_tokens\":1000}",
+        "d": 1000
+      },
+      {
+        "name": "above_band_range",
+        "json": "{\"threshold_tokens\":2000000}",
+        "d": 2000000
+      },
+      {
+        "name": "normal",
+        "json": "{\"threshold_tokens\":120000}",
+        "d": 120000
+      },
+      {
+        "name": "zero",
+        "json": "{\"threshold_tokens\":0}",
+        "d": null
+      },
+      {
+        "name": "negative",
+        "json": "{\"threshold_tokens\":-5}",
+        "d": null
+      },
+      {
+        "name": "string",
+        "json": "{\"threshold_tokens\":\"150000\"}",
+        "d": null
+      },
+      {
+        "name": "fraction",
+        "json": "{\"threshold_tokens\":150000.5}",
+        "d": null
+      },
+      {
+        "name": "bool",
+        "json": "{\"threshold_tokens\":true}",
+        "d": null
+      }
+    ],
+    "learned_path": {
+      "windows": {
+        "env": {
+          "LOCALAPPDATA": "C:\\Users\\alice\\AppData\\Local"
+        },
+        "home": "C:\\Users\\alice",
+        "expected": "C:\\Users\\alice\\AppData\\Local\\sync_relay\\learned.json",
+        "stats": "C:\\Users\\alice\\AppData\\Local\\sync_relay\\stats"
+      },
+      "posix_xdg": {
+        "env": {
+          "XDG_STATE_HOME": "/home/alice/.state"
+        },
+        "home": "/home/alice",
+        "expected": "/home/alice/.state/sync_relay/learned.json",
+        "stats": "/home/alice/.state/sync_relay/stats"
+      },
+      "posix_home": {
+        "env": {},
+        "home": "/home/alice",
+        "expected": "/home/alice/.local/state/sync_relay/learned.json",
+        "stats": "/home/alice/.local/state/sync_relay/stats"
+      }
+    }
   }
 }
 
@@ -842,7 +1247,7 @@ test('config parse: BOM stripped; broken JSON, wrong types and unknown keys fall
   expect(parseConfig('{not json')).toEqual({})
   expect(parseConfig('[1]')).toEqual({})
   expect(parseConfig('{"threshold_tokens":"100k","handoff_dir":"relative/dir"}')).toEqual({})
-  expect(parseConfig('{"threshold_tokens":10}')).toEqual({}) // below the 5k floor
+  expect(parseConfig('{"threshold_tokens":0}')).toEqual({}) // not above 0 (no range: the core takes the same)
 })
 
 test('config handoff_dir: ".." segments rejected; drive letter only on Windows, leading slash on POSIX', () => {
@@ -2151,7 +2556,7 @@ test('/relay status (pt-BR): trava, auto, contexto, ponto de troca com a origem 
   c.tokens.v = 182_000
   await turno($, { turnId: 't2' })
   expect(await statusCmd($)).toBe(
-    'Trava: enforce (padrão) · auto: desligado · contexto: 182k tokens · troca em 180k = piso 30k + 150k (compactação em 967k: padrão do modelo) · passagens: C:/Users/x/AppData/Local/sync_relay/handoffs · botão: visível',
+    'Trava: enforce (padrão) · auto: desligado · contexto: 182k tokens · troca em 180k = piso 30k + 150k (padrão de 150k, ainda aprendendo: nenhum nível de crescimento tem 8 sessões; compactação em 967k: padrão do modelo) · passagens: C:/Users/x/AppData/Local/sync_relay/handoffs · botão: visível',
   )
   await $.command.run({ command: 'relay', args: 'auto' } as never)
   expect(await statusCmd($)).toMatch(/auto: ligado/)
@@ -2165,7 +2570,7 @@ test('/relay status (en) com janela de 200K: o teto de 80% do caminho aparece na
   c.tokens.v = 100_000
   await turno($, { turnId: 't2' })
   expect(await statusCmd($)).toBe(
-    'Lock: enforce (default) · auto: on · context: 100k tokens · switch at 166k = floor 30k + 136k (80% of the way to compaction at 200k: model default) · handoffs: C:/Users/x/AppData/Local/sync_relay/handoffs · button: visible',
+    'Lock: enforce (default) · auto: on · context: 100k tokens · switch at 166k = floor 30k + 136k (150k default, still learning: no growth level has 8 sessions yet; 80% of the way to compaction at 200k: model default) · handoffs: C:/Users/x/AppData/Local/sync_relay/handoffs · button: visible',
   )
 })
 
@@ -2176,14 +2581,14 @@ test('/relay status: sem piso ainda diz medindo; o limiar do env aparece como D'
   expect(await statusCmd($)).toMatch(/contexto: medindo · troca em medindo/)
   c.tokens.v = 30_000
   await turno($, { turnId: 'n1' })
-  expect(await statusCmd($)).toMatch(/troca em 35k = piso 30k \+ 5k \(compactação em 967k/)
+  expect(await statusCmd($)).toMatch(/troca em 35k = piso 30k \+ 5k \(SYNC_RELAY_THRESHOLD; compactação em 967k/)
 })
 
 test('/relay: argumento que nao e auto, status ou button mostra o uso (sem threshold, limiar, padrao, botao)', async ($, on) => {
   await auto($, on, { ligado: false })
   for (const a of ['xyz', 'threshold', 'threshold 5k', 'limiar', 'limiar 5k', 'padrao', 'default', 'botao', 'handoff', 'auto now']) {
     const t = ((await $.command.run({ command: 'relay', args: a } as never)) as any).text as string
-    expect(t, a).toBe('Uso: /relay (troca agora), /relay auto (liga ou desliga a troca automática), /relay status (mostra o estado), /relay button (esconde ou mostra o botão) ou /relay off | remind | on (a trava, só nesta sessão).')
+    expect(t, a).toBe('Uso: /relay (troca agora), /relay auto (liga ou desliga a troca automática), /relay status (mostra o estado), /relay learn (aprende o ponto de troca do seu histórico), /relay button (esconde ou mostra o botão) ou /relay off | remind | on (a trava, só nesta sessão).')
   }
 })
 
@@ -2338,7 +2743,7 @@ test('botao Auto fixo: o que vem depois na cadeia (next) continua sendo chamado'
 })
 
 // 0.6.4: primeira instalacao: auto desligado e apresentacao unica no lugar do botao fixo.
-const apresentacao = async ($: any) => (await olhar($, { type: 'Text', text: /abre uma sessão nova/ })) !== undefined
+const apresentacao = async ($: any) => (await olhar($, { type: 'Text', text: /^A sessão principal só delega/ })) !== undefined
 const nova = async ($: any, on: any, o: object = {}) => {
   const c = await auto($, on, { apresentado: false, ...o })
   c.tokens.v = 40_000 // abaixo do limiar: sem faixa de troca
@@ -2415,18 +2820,18 @@ test('apresentacao: compoe com o que vem depois na cadeia (next)', async ($, on)
   expect(chamadas).toBeGreaterThan(0)
 })
 
-test('apresentacao com auto desligado: texto "desligado" e botao Ligar automatico, que liga', async ($, on) => {
+test('apresentacao com auto desligado: botao Ligar automatico, que liga', async ($, on) => {
   const c = await nova($, on, { ligado: false })
-  expect(await texto2($, /^Automático desligado: você recebe o aviso/)).toBe(true)
+  expect(await texto2($, /^\/relay auto: troca sozinha quando o contexto pesar/)).toBe(true)
   expect((await olhar($, { type: 'Button', key: 'alternar' }))?.props.label).toBe('Ligar automático')
   await apertar($, 'alternar')
   expect(c.mem.get('auto')).toBe(true)
   expect(c.mem.get('apresentado')).toBe(true)
 })
 
-test('apresentacao com auto ligado: texto "ligado" e botao Desligar automatico, que desliga', async ($, on) => {
+test('apresentacao com auto ligado: botao Desligar automatico, que desliga', async ($, on) => {
   const c = await nova($, on, { ligado: true })
-  expect(await texto2($, /^Automático ligado: troca sozinho depois de 15 s/)).toBe(true)
+  expect(await texto2($, /^\/relay auto: troca sozinha quando o contexto pesar/)).toBe(true)
   expect((await olhar($, { type: 'Button', key: 'alternar' }))?.props.label).toBe('Desligar automático')
   await apertar($, 'alternar')
   expect(c.mem.get('auto')).toBe(false)
@@ -2715,11 +3120,6 @@ test('botao: cada troca vai ao rastro com a origem', async ($, on) => {
   await dormir(80)
   expect(rastroTudo(c)).toMatch(/botao visivel -> oculto \(comando\)/)
   expect(rastroTudo(c)).toMatch(/botao oculto -> visivel \(comando\)/)
-})
-
-test('botao: a apresentacao diz como ocultar', async ($, on) => {
-  await nova($, on)
-  expect(await texto2($, /\/relay button/)).toBe(true)
 })
 
 // 0.6.10: no motor real, depois de CADA /clear da troca automatica, a apresentacao de primeira instalacao voltava (store com
@@ -3024,7 +3424,7 @@ test('0.6.13: store lento no Cancelar: a contagem chega a 0 e nada e enviado', a
 // ---------- product: language, config and the handoff word ----------
 
 /** One session with its own env and config file; fs, store and prompts are fakes, nothing leaves the machine. */
-async function cfgScene($: any, on: any, env: Record<string, string>, cfg: string | null | (() => string | null), tokens: { v: number }, mem?: Map<string, unknown>, extra: { janela?: number; modelo?: string; settings?: string } = {}) {
+async function cfgScene($: any, on: any, env: Record<string, string>, cfg: string | null | (() => string | null), tokens: { v: number }, mem?: Map<string, unknown>, extra: { janela?: number; modelo?: string; settings?: string; projSettings?: string; localSettings?: string; learned?: string } = {}) {
   const enviados: string[] = []
   const registrados: string[] = []
   const cfgLidos: string[] = []
@@ -3040,6 +3440,13 @@ async function cfgScene($: any, on: any, env: Record<string, string>, cfg: strin
     const txt = typeof cfg === 'function' ? cfg() : cfg
     const caminho = String(e.path).replaceAll('\\', '/')
     if (txt !== null && caminho === env.SYNC_RELAY_CONFIG) return { value: txt }
+    if (extra.learned !== undefined && caminho.endsWith('/learned.json')) return { value: extra.learned }
+    // the session cwd is C:/Users/x/p: the project's own settings files, never the user's
+    if (caminho.startsWith('C:/Users/x/p/.claude/')) {
+      const v = caminho.endsWith('/settings.local.json') ? extra.localSettings : caminho.endsWith('/settings.json') ? extra.projSettings : undefined
+      if (v !== undefined) return { value: v }
+      throw new Error('nao existe')
+    }
     if (extra.settings !== undefined && caminho.endsWith('/settings.json')) {
       cfgLidos.push(caminho)
       return { value: extra.settings }
@@ -3093,6 +3500,95 @@ test('lang pt-BR from the config file (no env): "Trocar de sessão"', async ($, 
   await $.turn.complete(TURNO)
   expect(await botaoTrocar($)).toBe('Trocar de sessão')
 })
+
+test('language: Claude Code `language` (settings.json) after env and config, before the locale; same vectors as the core', () => {
+  for (const [v, esperado] of vectors.claude_language) {
+    expect(resolveLang(undefined, 'auto', 'fr-FR', v), v).toBe(esperado === 'next' ? 'en' : esperado)
+    expect(resolveLang(undefined, 'auto', 'pt-BR', v), v).toBe(esperado === 'next' ? 'pt-BR' : esperado)
+  }
+  expect(resolveLang('en', 'es', 'pt-BR', 'portuguese')).toBe('en')
+  expect(resolveLang(undefined, 'es', 'pt-BR', 'portuguese')).toBe('es')
+  expect(resolveLang(undefined, 'de', 'en-US', 'portuguese')).toBe('pt-BR') // an unknown config value counts as auto
+  expect(resolveLang(undefined, undefined, 'es-MX')).toBe('es')
+  expect(resolveLang(undefined, undefined, 'es-MX', 7 as never)).toBe('es')
+})
+
+test('es: complete, the same keys as en and no empty text', () => {
+  expect(Object.keys(MSG.es).sort()).toEqual(Object.keys(MSG.en).sort())
+  for (const [k, v] of Object.entries(MSG.es)) expect(v.trim(), k).not.toBe('')
+  expect(MSG.es.autoButtonOn).toBe('sync_relay auto: activado')
+  expect(MSG.es.autoButtonOff).toBe('sync_relay auto: desactivado')
+  expect(MSG.es.on).toBe('activado')
+  expect(MSG.es.measuring).toBe('midiendo')
+  expect(MSG.es.switching).toBe('cambiando…')
+  expect(MSG.es.statusProgress.replace('{0}', '45').replace('{1}', '150')).toBe('45k de 150k')
+})
+
+const idiomaPelasConfiguracoes = async ($: any, on: any, extra: { settings?: string; projSettings?: string; localSettings?: string }, env: Record<string, string> = {}, cfg: string | null = null) => {
+  const tokens = { v: 30_000 }
+  await cfgScene($, on, { ...(cfg === null ? {} : { SYNC_RELAY_CONFIG: 'C:/cfg/config.json' }), ...env }, cfg, tokens, undefined, extra)
+  tokens.v = 182_000
+  await $.turn.complete(TURNO)
+  return botaoTrocar($)
+}
+const lj = (v: string) => JSON.stringify({ language: v })
+
+test('language from the Claude Code settings: Português is pt-BR', async ($, on) => {
+  expect(await idiomaPelasConfiguracoes($, on, { settings: lj('Português') })).toBe('Trocar de sessão')
+})
+test('language from the Claude Code settings: spanish', async ($, on) => {
+  expect(await idiomaPelasConfiguracoes($, on, { settings: lj('spanish') })).toBe('Cambiar de sesión')
+})
+test('language from the Claude Code settings: english', async ($, on) => {
+  expect(await idiomaPelasConfiguracoes($, on, { settings: lj('English') })).toBe('Switch session')
+})
+test('language from the Claude Code settings: project over user', async ($, on) => {
+  expect(await idiomaPelasConfiguracoes($, on, { settings: lj('english'), projSettings: lj('spanish') })).toBe('Cambiar de sesión')
+})
+test('language from the Claude Code settings: local over project', async ($, on) => {
+  expect(await idiomaPelasConfiguracoes($, on, { settings: lj('english'), projSettings: lj('spanish'), localSettings: lj('portuguese') })).toBe('Trocar de sessão')
+})
+test('language from the Claude Code settings: env wins over it', async ($, on) => {
+  expect(await idiomaPelasConfiguracoes($, on, { settings: lj('spanish') }, { SYNC_RELAY_LANG: 'en' })).toBe('Switch session')
+})
+test('language from the Claude Code settings: config lang wins over it', async ($, on) => {
+  expect(await idiomaPelasConfiguracoes($, on, { settings: lj('spanish') }, {}, '{"lang":"pt-BR"}')).toBe('Trocar de sessão')
+})
+
+// First-install intro (owner's option C, three commands): one sentence about the lock, then /relay, /relay auto, /relay status.
+const INTRO = {
+  en: [
+    'The main session only delegates to subagents.',
+    '/relay: switch session now, carrying what matters',
+    '/relay auto: switch on its own when context gets heavy',
+    '/relay status: shows where you are',
+  ],
+  'pt-BR': [
+    'A sessão principal só delega para subagentes.',
+    '/relay: troca de sessão agora, levando o que importa',
+    '/relay auto: troca sozinha quando o contexto pesar',
+    '/relay status: mostra onde você está',
+  ],
+  es: [
+    'La sesión principal solo delega en subagentes.',
+    '/relay: cambia de sesión ahora, llevando lo importante',
+    '/relay auto: cambia sola cuando el contexto pese',
+    '/relay status: muestra dónde estás',
+  ],
+} as const
+const BOTOES = { en: ['Got it', 'Turn auto on'], 'pt-BR': ['Entendi', 'Ligar automático'], es: ['Entendido', 'Activar automático'] } as const
+for (const l of ['en', 'pt-BR', 'es'] as const) {
+  test(`intro shows the three commands in ${l}`, async ($, on) => {
+    const tokens = { v: 30_000 }
+    await cfgScene($, on, { SYNC_RELAY_LANG: l }, null, tokens, new Map())
+    const ui = await $.ui.mount({ ...FAIXA, surface: 'terminal' })
+    const linhas = (await ui.findAll({ type: 'Text' })).map((x: any) => String(x.text))
+    const botoes = (await ui.findAll({ type: 'Button' })).map((x: any) => String(x.props.label))
+    await ui.unmount()
+    expect(linhas.filter(x => (INTRO[l] as readonly string[]).includes(x))).toEqual([...INTRO[l]])
+    expect(botoes).toEqual([...BOTOES[l]])
+  })
+}
 
 test('config threshold_tokens 100000: the band shows at 100k above the baseline, not at 99k', async ($, on) => {
   const tokens = { v: 30_000 }
@@ -3382,4 +3878,113 @@ test('alias antigo SYNCLABS_RELAY_AUTO: vale e avisa uma vez que sai na 0.4.0', 
   const c = await auto($, on, { penv: { SYNCLABS_RELAY_AUTO: '1' } })
   expect(c.toasts.filter(t => t.includes('SYNCLABS_RELAY_AUTO'))).toEqual(['sync_relay: SYNCLABS_RELAY_AUTO ainda vale, mas sai na 0.4.0. Use o nome SYNC_RELAY_*.'])
   expect(await statusCmd($)).toMatch(/auto: ligado/)
+})
+
+// ---------- v0.3: switch point learned by the core (the band only reads learned.json) ----------
+const APRENDIDO = (d: number, extra: object = {}) => JSON.stringify({ v: 1, em: 1, claude: { d, n: 23, fonte: 'aprendido', xpost: 12000, nx: 5, xr: 3.5, ...extra } })
+const ENV_EN = { SYNC_RELAY_LANG: 'en', SYNC_RELAY_CONFIG: 'C:/cfg/config.json' }
+const botaoEm = async ($: any, on: any, cfg: string | null, learned: string | undefined, acima: number, env: Record<string, string> = ENV_EN) => {
+  const tokens = { v: 30_000 }
+  await cfgScene($, on, env, cfg, tokens, undefined, { learned, modelo: 'claude-opus-4-7' })
+  tokens.v = 30_000 + acima
+  await $.turn.complete(TURNO)
+  return botaoTrocar($)
+}
+
+test('B1 parseConfig reads adaptive (a boolean only)', () => {
+  expect(parseConfig('{"adaptive":false}')).toEqual({ adaptive: false })
+  expect(parseConfig('{"adaptive":true}')).toEqual({ adaptive: true })
+  expect(parseConfig('{"adaptive":"no"}')).toEqual({})
+})
+
+test('B2 learned.json validation equals the shared vectors', () => {
+  for (const c of vectors.adaptive_cases.learned_valid) expect(limiarAprendido(c.text, c.cli)?.d ?? null, c.name).toBe(c.d)
+})
+
+test('B3 precedence equals the shared vectors', () => {
+  for (const c of vectors.adaptive_cases.precedence) {
+    const e = c.learned === null ? null : limiarAprendido(c.learned, c.cli)
+    expect(escolherLimiar(c.env_band, c.config_threshold ?? undefined, e, c.adaptive), c.name).toEqual({ d: c.d, origem: c.origin })
+  }
+})
+
+test('B4 config threshold equals the shared vectors (no range)', () => {
+  for (const c of vectors.adaptive_cases.config_threshold) expect(parseConfig(c.json).threshold ?? null, c.name).toBe(c.d)
+})
+
+test('learned.json path equals the shared vectors', () => {
+  const l = vectors.adaptive_cases.learned_path
+  expect(arquivoAprendido(true, l.windows.env, null)).toBe(l.windows.expected)
+  expect(arquivoAprendido(false, l.posix_xdg.env, null)).toBe(l.posix_xdg.expected)
+  expect(arquivoAprendido(false, {}, l.posix_home.home)).toBe(l.posix_home.expected)
+  expect(arquivoAprendido(false, {}, null)).toBeNull()
+})
+
+test('the learned D drives the band: +101k shows at learned 100k, +99k does not', async ($, on) => {
+  expect(await botaoEm($, on, null, APRENDIDO(100_000), 99_000)).toBeUndefined()
+})
+test('the learned D drives the band (above it)', async ($, on) => {
+  expect(await botaoEm($, on, null, APRENDIDO(100_000), 101_000)).toBe('Switch session')
+})
+test('config threshold_tokens written beats the learned D', async ($, on) => {
+  expect(await botaoEm($, on, '{"threshold_tokens":120000}', APRENDIDO(100_000), 110_000)).toBeUndefined()
+})
+test('"adaptive": false ignores learned.json (back to 150k)', async ($, on) => {
+  expect(await botaoEm($, on, '{"adaptive":false}', APRENDIDO(100_000), 110_000)).toBeUndefined()
+})
+test('SYNC_RELAY_THRESHOLD beats the learned D', async ($, on) => {
+  const tokens = { v: 30_000 }
+  await cfgScene($, on, { ...ENV_EN, SYNC_RELAY_THRESHOLD: '200k' }, null, tokens, undefined, { learned: APRENDIDO(100_000), modelo: 'claude-opus-4-7' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true }) // the env override is read at session.start
+  await $.turn.complete(TURNO)
+  tokens.v = 140_000
+  await $.turn.complete(TURNO)
+  expect(await botaoTrocar($)).toBeUndefined()
+})
+
+test('B5 learned.json missing or broken: 150k, no error', async ($, on) => {
+  expect(await botaoEm($, on, null, undefined, 110_000)).toBeUndefined()
+})
+test('B5 broken learned.json: 150k, the band still shows at +151k', async ($, on) => {
+  expect(await botaoEm($, on, null, '{broken', 151_000)).toBe('Switch session')
+})
+
+async function statusDe($: any, on: any, cfg: string | null, learned: string | undefined, env: Record<string, string> = ENV_EN) {
+  const tokens = { v: 30_000 }
+  await cfgScene($, on, env, cfg, tokens, undefined, { learned, modelo: 'claude-opus-4-7' })
+  return statusCmd($)
+}
+
+test('B4 /relay status says where D came from: learned (with the measured handoff cost)', async ($, on) => {
+  const t = await statusDe($, on, null, APRENDIDO(110_000))
+  expect(t).toContain('switch at 140k = floor 30k + 110k (learned from 23 sessions; compaction at 967k: model default)')
+  expect(t).toContain(' · handoff cost measured: +12k of input in the first turns over 5 handoffs (+3.5 reads per handoff)')
+})
+test('B4 status: learned without any handoff in the history says it is not counted', async ($, on) => {
+  const t = await statusDe($, on, null, APRENDIDO(110_000, { nx: 0, xpost: 0 }))
+  expect(t).toContain('handoff cost: no handoff in your history yet, so it is not counted')
+})
+test('B4 status: default while learning, fixed when adaptive is off, and config', async ($, on) => {
+  expect(await statusDe($, on, null, undefined)).toContain('(150k default, still learning: no growth level has 8 sessions yet; compaction')
+})
+test('B4 status: adaptive off', async ($, on) => {
+  expect(await statusDe($, on, '{"adaptive":false}', APRENDIDO(110_000))).toContain('(150k fixed: "adaptive" is false; compaction')
+})
+test('B4 status: threshold_tokens in the config', async ($, on) => {
+  expect(await statusDe($, on, '{"threshold_tokens":100000}', APRENDIDO(110_000))).toContain('(threshold_tokens in the config; compaction')
+})
+test('B4 status (pt-BR) learned', async ($, on) => {
+  const t = await statusDe($, on, null, APRENDIDO(110_000), { ...ENV_EN, SYNC_RELAY_LANG: 'pt-BR' })
+  expect(t).toContain('troca em 140k = piso 30k + 110k (aprendido de 23 sessões; compactação em 967k: padrão do modelo)')
+  expect(t).toContain('custo da passagem medido: +12k de entrada nos primeiros turnos em 5 passagens')
+})
+
+test('/relay learn sends the message "relay learn" (the core hook answers it)', async ($, on) => {
+  const c = await auto($, on, { ligado: false, penv: { SYNC_RELAY_LANG: 'en' } })
+  const r = (await $.command.run({ command: 'relay', args: 'learn' } as never)) as any
+  await c.relogio.advance(200)
+  await c.relogio.settle()
+  expect(c.toasts).toEqual([])
+  expect(c.enviados).toEqual(['relay learn'])
+  expect(r.text).toContain('Reading your history')
 })

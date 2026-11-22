@@ -2,7 +2,7 @@
 
 English | [Português](README.pt-BR.md) | [Español](README.es.md)
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.2.1](https://img.shields.io/badge/version-0.2.1-informational) ![CLI: Claude Code | Codex (untested)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(untested)-lightgrey)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (untested)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(untested)-lightgrey)
 
 Keeps your main coding session on orchestration, sends the work to subagents, and moves a long session to a fresh one with a handoff file before the context gets expensive.
 
@@ -47,12 +47,13 @@ On Claude Code, `/relay` does steps 2 and 3 for you, and `/relay auto` does them
 |---|---|
 | `/relay` | Writes the handoff and opens the new session now (Claude Code). |
 | `/relay auto` | Turns the automatic switch on or off. Remembered between sessions. |
-| `/relay button` | Shows or hides the fixed button `sync_relay auto: on/off` (pt-BR: `ligado/desligado`). Remembered between sessions. The status line stays. |
+| `/relay button` | Shows or hides the fixed button `sync_relay auto: on/off` (pt-BR: `ligado/desligado`; es: `activado/desactivado`). Remembered between sessions. The status line stays. |
 | `/relay status` | Lock mode and where it comes from (this session, `SYNC_RELAY_MODE`, config file, default), auto, current context, switch point and where it comes from, handoff folder. |
+| `/relay learn` | Reads your history now and learns the switch point (the same as sending the message `relay learn`, which also works on Codex). |
 | `/relay off` | Lock and reminders off for THIS session only. No restart. |
 | `/relay remind` | Only the reminder for this session; nothing is blocked. |
 | `/relay on` | The lock back on for this session. |
-| `relay` | The whole message. Same as `/relay`, and the way to do it on Codex (then `/new`). |
+| `relay` | The whole message. Same as `/relay`, and the way to do it on Codex (then `/new`) or on Claude Code without the mod. |
 | `relay off`, `relay remind`, `relay on` | The whole message (case ignored, a leading `/` allowed). Same as the three commands above; this is how to do it without the mod and on Codex. It comes from your own message, never from a tool call; a scheduled prompt (`/loop`) cannot be told apart from one you typed. |
 
 Any other argument prints the usage. The status line next to your own reads like `sync-relay: auto off · 45k of 150k` (or `measuring`, `switching…`).
@@ -72,10 +73,11 @@ One JSON file for both CLIs: `%APPDATA%\sync_relay\config.json` on Windows, `~/.
 | Key | Default | What it does |
 |---|---|---|
 | `mode` | `enforce` | `enforce` blocks work tools in the main session, `remind` only reminds, `off` does neither. |
-| `threshold_tokens` | `150000` | Upper bound for the growth that triggers the switch. |
+| `threshold_tokens` | learned (150000 until there is history) | Fixed growth that triggers the switch; written, it wins over the learned one. |
+| `adaptive` | `true` | Learn the growth that triggers the switch from your own transcripts (numbers only, local). `false` returns to the fixed rule. |
 | `button` | `true` | Show the fixed button (Claude Code). |
 | `auto` | `false` | Start with the automatic switch on (Claude Code). |
-| `lang` | `auto` | `auto`, `en` or `pt-BR`. |
+| `lang` | `auto` | `auto`, `en`, `pt-BR` or `es`. With `auto` the language follows Claude Code's `language` setting, then the system. Order and details: [docs/configuration.md](docs/configuration.md). |
 | `handoff_dir` | per user | Where the handoff files go. |
 | `routing` | see docs | Agent, model and effort per layer and CLI. |
 | `allow_reads` | `true` | `false` turns off the read exception below. |

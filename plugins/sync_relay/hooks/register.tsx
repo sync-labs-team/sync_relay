@@ -25,11 +25,14 @@ const demorou = atom({ plugin: 'sync-relay', key: 'demorou' } as const, false)
 const carregado = atom({ plugin: 'sync-relay', key: 'carregado' } as const, false)
 
 // D of the switch rule (tokens above the session baseline, capped at 80% of the way to compaction: see pontoDeTroca).
-// Overridden by config `threshold_tokens` and, for one session, by SYNC_RELAY_THRESHOLD.
+// Precedence (tests/vectors/paths.json, adaptive_cases): SYNC_RELAY_THRESHOLD (one session) > config `threshold_tokens`
+// > the point the core learned from this person's transcripts (learned.json, config `adaptive`, on by default) > this default.
 export const LIMIAR_ACIMA = 150_000
 const LIMIAR_MIN = 5_000
 const LIMIAR_MAX = 900_000
 const limiar = atom({ plugin: 'sync-relay', key: 'limiar' } as const, LIMIAR_ACIMA)
+// De onde veio o D (env, config, learned, default) e o que o learned.json diz (n sessoes, custo medido da passagem).
+const origemD = atom({ plugin: 'sync-relay', key: 'origemD' } as const, null as OrigemD | null)
 // "Depois" (e Cancelar) esconde a faixa ate o contexto crescer mais isto.
 const DE_NOVO = 50_000
 // Aviso antes da troca automatica, em segundos.
@@ -118,7 +121,7 @@ export function deveAvisar(
   return adiadoEm === null || n >= adiadoEm + DE_NOVO
 }
 
-type Lang = 'en' | 'pt-BR'
+type Lang = 'en' | 'pt-BR' | 'es'
 type Env = Record<string, string | undefined>
 
 // ---- switch point (same rule as the core script: tests/vectors/paths.json locks both)
@@ -184,6 +187,39 @@ export function defaultHandoffDir(windows: boolean, env: Env, home: string | nul
   return base ? `${base}/sync_relay/handoffs` : null
 }
 
+/** Where the core keeps what it learned: the folder that holds the handoffs folder, then learned.json (tests/vectors/paths.json). */
+export function arquivoAprendido(windows: boolean, env: Env, home: string | null): string | null {
+  const pasta = defaultHandoffDir(windows, env, home)
+  return pasta === null ? null : pasta.replace(/[\\/]handoffs$/, windows ? '\\learned.json' : '/learned.json')
+}
+
+export type Aprendido = { d: number; n: number; fonte?: string; xpost?: number; nx?: number; xr?: number }
+export type OrigemD = { origem: 'env' | 'config' | 'learned' | 'default'; adaptive: boolean; aprendido: Aprendido | null }
+const D_MAX = 10_000_000 // integrity of learned.json only: the learned point has no range of its own
+const MIN_SESSOES = 8
+
+/** The learned.json entry of this CLI if the file is valid (same rule as the core: tests/vectors/paths.json), else null. */
+export function limiarAprendido(txt: string, cli = 'claude'): Aprendido | null {
+  try {
+    const j = JSON.parse(txt.replace(/^\uFEFF/, ''))
+    const e = j !== null && typeof j === 'object' && !Array.isArray(j) && j.v === 1 ? j[cli] : null
+    if (e === null || typeof e !== 'object' || Array.isArray(e)) return null
+    if (!Number.isInteger(e.d) || e.d < 1 || e.d > D_MAX || !Number.isInteger(e.n) || e.n < MIN_SESSOES) return null
+    const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+    return { d: e.d, n: e.n, fonte: typeof e.fonte === 'string' ? e.fonte : undefined, xpost: num(e.xpost), nx: num(e.nx), xr: num(e.xr) }
+  } catch {
+    return null
+  }
+}
+
+/** D and where it came from: env (band, one session) > threshold_tokens written > learned entry (adaptive on) > 150000. */
+export function escolherLimiar(envBand: number | null | undefined, escrito: number | undefined, aprendido: Aprendido | null, adaptive: boolean): { d: number; origem: OrigemD['origem'] } {
+  if (envBand) return { d: envBand, origem: 'env' }
+  if (escrito) return { d: escrito, origem: 'config' }
+  if (adaptive && aprendido) return { d: aprendido.d, origem: 'learned' }
+  return { d: LIMIAR_ACIMA, origem: 'default' }
+}
+
 /** Config file: SYNC_RELAY_CONFIG, else $XDG_CONFIG_HOME, else %APPDATA% (Windows), else ~/.config. */
 export function configFile(windows: boolean, env: Env, home: string | null): string | null {
   if (env.SYNC_RELAY_CONFIG) return env.SYNC_RELAY_CONFIG
@@ -191,18 +227,31 @@ export function configFile(windows: boolean, env: Env, home: string | null): str
   return base ? `${base}${windows ? '\\' : '/'}sync_relay${windows ? '\\' : '/'}config.json` : null
 }
 
-/** Same parse as the core script: pt, pt-br, pt_BR, pt-* -> pt-BR; en, en-*, en_* -> en (any case); else undefined. */
+/** Same parse as the core script: pt, pt-br, pt_BR, pt-* -> pt-BR; es, es-* -> es; en, en-*, en_* -> en (any case); else undefined. */
 function langConhecido(v: string | undefined): Lang | undefined {
-  const m = /^(pt|en)(?:[-_].*)?$/is.exec(v ?? '')
-  return m ? (m[1]!.toLowerCase() === 'pt' ? 'pt-BR' : 'en') : undefined
+  const m = /^(pt|en|es)(?:[-_].*)?$/is.exec(v ?? '')
+  return m ? ({ pt: 'pt-BR', es: 'es', en: 'en' } as const)[m[1]!.toLowerCase() as 'pt' | 'es' | 'en'] : undefined
 }
 
-/** Language: SYNC_RELAY_LANG if it names one we know, then config `lang`, then the locale: pt* -> pt-BR, else en. */
-export function resolveLang(envLang: string | undefined, cfgLang: string | undefined, locale: string): Lang {
-  return langConhecido(envLang) ?? langConhecido(cfgLang) ?? (locale.toLowerCase().startsWith('pt') ? 'pt-BR' : 'en')
+/** Free language name (Claude Code's `language`, a system locale): the codes above, or a name with port / span|espa / engl in it. Same as the core. */
+function langLivre(v: unknown): Lang | undefined {
+  if (typeof v !== 'string') return undefined
+  const s = v.trim().toLowerCase()
+  const codigo = langConhecido(s)
+  if (codigo) return codigo
+  for (const [palavra, l] of [['port', 'pt-BR'], ['span', 'es'], ['espa', 'es'], ['engl', 'en']] as const) if (s.includes(palavra)) return l
+  return undefined
 }
 
-type Config = { lang?: string; threshold?: number; dir?: string; mode?: string; button?: boolean; auto?: boolean }
+/**
+ * Language: SYNC_RELAY_LANG if it names one we know, then config `lang`, then Claude Code's `language` (raw string from
+ * settings.json, see lerIdiomaClaude), then the system locale; anything unknown falls to the next step, the last is en.
+ */
+export function resolveLang(envLang: string | undefined, cfgLang: string | undefined, locale: string, claude?: string): Lang {
+  return langConhecido(envLang) ?? langConhecido(cfgLang) ?? langLivre(claude) ?? langLivre(locale) ?? 'en'
+}
+
+type Config = { lang?: string; threshold?: number; dir?: string; mode?: string; button?: boolean; auto?: boolean; adaptive?: boolean }
 const MODOS = ['enforce', 'remind', 'off']
 
 /**
@@ -230,7 +279,9 @@ export function parseConfig(txt: string, windows = false, home: string | null = 
     if (typeof o.mode === 'string' && MODOS.includes(o.mode)) c.mode = o.mode
     if (typeof o.button === 'boolean') c.button = o.button
     if (typeof o.auto === 'boolean') c.auto = o.auto
-    if (Number.isInteger(o.threshold_tokens) && o.threshold_tokens >= LIMIAR_MIN && o.threshold_tokens <= LIMIAR_MAX) c.threshold = o.threshold_tokens
+    if (typeof o.adaptive === 'boolean') c.adaptive = o.adaptive
+    // any positive whole number, like the core (the 5k-900k range is only for the env var; the cap before compaction still applies)
+    if (Number.isInteger(o.threshold_tokens) && o.threshold_tokens > 0) c.threshold = o.threshold_tokens
     // an absolute path only: a relative one would write into whatever the cwd is (rule in pastaConfigurada)
     const dir = typeof o.handoff_dir === 'string' ? pastaConfigurada(o.handoff_dir, windows, home) : undefined
     if (dir) c.dir = dir
@@ -298,6 +349,30 @@ async function ambiente($: Engine): Promise<Ambiente> {
 }
 
 /**
+ * Raw `language` of Claude Code (same rule as the core): the project's .claude/settings.local.json, then .claude/settings.json
+ * in the cwd, then the user's settings.json (CLAUDE_CONFIG_DIR or ~/.claude); the first file that sets it wins. Unreadable: skipped.
+ */
+async function lerIdiomaClaude($: Engine, amb: Ambiente | null): Promise<string | undefined> {
+  if (!amb) return undefined
+  const sep = amb.windows ? '\\' : '/'
+  const cwd = await Promise.resolve().then(() => $.session.cwd()).catch(() => undefined)
+  const usuario = amb.env.CLAUDE_CONFIG_DIR || (amb.home === null ? null : `${amb.home}${sep}.claude`)
+  const caminhos = [
+    ...(cwd ? [`${cwd}${sep}.claude${sep}settings.local.json`, `${cwd}${sep}.claude${sep}settings.json`] : []),
+    ...(usuario ? [`${usuario}${sep}settings.json`] : []),
+  ]
+  for (const c of caminhos) {
+    try {
+      const v = (JSON.parse(String(await $.fs.read(c)).replace(/^﻿/, '')) as { language?: unknown } | null)?.language
+      if (typeof v === 'string' && v.trim()) return v
+    } catch {
+      // no file, or not JSON: next one
+    }
+  }
+  return undefined
+}
+
+/**
  * Handoff folder: config `handoff_dir`, else the default (see defaultHandoffDir). null: no home, so no right place
  * (never a relative path or a root).
  */
@@ -333,7 +408,7 @@ async function lerCompactacao($: Engine, janela: number | undefined): Promise<{ 
 
 
 // User-visible text. pt-BR is the original wording; a missing key falls back to en.
-const MSG = {
+export const MSG = {
   en: {
     ready: 'Handoff saved. Type /clear to open the new session with it.',
     postponed: 'Switch postponed: you sent a message',
@@ -353,8 +428,8 @@ const MSG = {
     statusProgress: '{0}k of {1}k',
     switching: 'switching…',
     measuring: 'measuring',
-    cmdDescription: 'Writes this session\'s handoff and opens a new one with it. "/relay auto" turns the automatic switch on or off; "/relay status" shows the state; "/relay button" hides or shows the button; "/relay off", "/relay remind" and "/relay on" set the lock for this session only.',
-    usage: 'Usage: /relay (switch now), /relay auto (turn the automatic switch on or off), /relay status (show the state), /relay button (hide or show the button) or /relay off | remind | on (the lock, this session only).',
+    cmdDescription: 'Writes this session\'s handoff and opens a new one with it. "/relay auto" turns the automatic switch on or off; "/relay status" shows the state; "/relay learn" learns the switch point from your history; "/relay button" hides or shows the button; "/relay off", "/relay remind" and "/relay on" set the lock for this session only.',
+    usage: 'Usage: /relay (switch now), /relay auto (turn the automatic switch on or off), /relay status (show the state), /relay learn (learn the switch point from your history), /relay button (hide or show the button) or /relay off | remind | on (the lock, this session only).',
     status: 'Lock: {0} · auto: {1} · context: {2} · switch at {3} · handoffs: {4} · button: {5}',
     modeOff: 'sync_relay: lock OFF for this session (no reminder either). /relay on brings it back.',
     modeRemind: 'sync_relay: reminder only for this session (nothing is blocked). /relay on brings the lock back.',
@@ -367,8 +442,17 @@ const MSG = {
     aliasOld: 'sync_relay: {0} still works, but goes away in 0.4.0. Use the SYNC_RELAY_* name instead.',
     buttonVisible: 'visible',
     buttonHiddenWord: 'hidden',
-    statusSwitch: '{0}k = floor {1}k + {2}k (compaction at {3}k: {4})',
-    statusSwitchCapped: '{0}k = floor {1}k + {2}k (80% of the way to compaction at {3}k: {4})',
+    statusSwitch: '{0}k = floor {1}k + {2}k ({5}compaction at {3}k: {4})',
+    statusSwitchCapped: '{0}k = floor {1}k + {2}k ({5}80% of the way to compaction at {3}k: {4})',
+    origLearned: 'learned from {0} sessions',
+    origLate: 'learned from {0} sessions: switching never paid off in your history, so only the guard before compaction applies',
+    origLearning: '150k default, still learning: no growth level has 8 sessions yet',
+    origFixed: '150k fixed: "adaptive" is false',
+    origConfig: 'threshold_tokens in the config',
+    origBandEnv: 'SYNC_RELAY_THRESHOLD',
+    learnedInfo: 'handoff cost measured: +{0}k of input in the first turns over {1} handoffs (+{2} reads per handoff)',
+    learnedInfoNone: 'handoff cost: no handoff in your history yet, so it is not counted',
+    learnStarted: 'Reading your history: the result arrives as a message. /relay status shows the number.',
     statusTokens: '{0}k tokens',
     on: 'on',
     off: 'off',
@@ -391,10 +475,10 @@ const MSG = {
     waitingToWrite: 'Waiting for {0} {1} to write the handoff...',
     agentOneFinish: 'agent to finish',
     agentManyFinish: 'agents to finish',
-    intro: 'Session handoff: when the context grows {0}k above the start of the session, the mod writes a handoff and opens a new session with it.',
-    introAutoOn: 'Automatic on: switches by itself after {0} s, and you can cancel. Off: you get the warning and decide.',
-    introAutoOff: 'Automatic off: you get the warning and decide. On: switches by itself after {0} s, and you can cancel.',
-    introHow: 'On/off: button above the input or /relay auto; /relay button hides the button.',
+    intro: 'The main session only delegates to subagents.',
+    introHow: '/relay: switch session now, carrying what matters',
+    introAuto: '/relay auto: switch on its own when context gets heavy',
+    introStatus: '/relay status: shows where you are',
     gotIt: 'Got it',
     turnAutoOff: 'Turn auto off',
     turnAutoOn: 'Turn auto on',
@@ -423,8 +507,8 @@ const MSG = {
     statusProgress: '{0}k de {1}k',
     switching: 'trocando…',
     measuring: 'medindo',
-    cmdDescription: 'Grava a passagem desta sessão e abre uma nova já com ela. "/relay auto" liga ou desliga a troca automática; "/relay status" mostra o estado; "/relay button" esconde ou mostra o botão; "/relay off", "/relay remind" e "/relay on" ajustam a trava só nesta sessão.',
-    usage: 'Uso: /relay (troca agora), /relay auto (liga ou desliga a troca automática), /relay status (mostra o estado), /relay button (esconde ou mostra o botão) ou /relay off | remind | on (a trava, só nesta sessão).',
+    cmdDescription: 'Grava a passagem desta sessão e abre uma nova já com ela. "/relay auto" liga ou desliga a troca automática; "/relay status" mostra o estado; "/relay learn" aprende o ponto de troca do seu histórico; "/relay button" esconde ou mostra o botão; "/relay off", "/relay remind" e "/relay on" ajustam a trava só nesta sessão.',
+    usage: 'Uso: /relay (troca agora), /relay auto (liga ou desliga a troca automática), /relay status (mostra o estado), /relay learn (aprende o ponto de troca do seu histórico), /relay button (esconde ou mostra o botão) ou /relay off | remind | on (a trava, só nesta sessão).',
     status: 'Trava: {0} · auto: {1} · contexto: {2} · troca em {3} · passagens: {4} · botão: {5}',
     modeOff: 'sync_relay: trava DESLIGADA nesta sessão (sem lembrete também). /relay on religa.',
     modeRemind: 'sync_relay: só o lembrete nesta sessão (nada é bloqueado). /relay on traz a trava de volta.',
@@ -437,8 +521,17 @@ const MSG = {
     aliasOld: 'sync_relay: {0} ainda vale, mas sai na 0.4.0. Use o nome SYNC_RELAY_*.',
     buttonVisible: 'visível',
     buttonHiddenWord: 'oculto',
-    statusSwitch: '{0}k = piso {1}k + {2}k (compactação em {3}k: {4})',
-    statusSwitchCapped: '{0}k = piso {1}k + {2}k (80% do caminho até a compactação em {3}k: {4})',
+    statusSwitch: '{0}k = piso {1}k + {2}k ({5}compactação em {3}k: {4})',
+    statusSwitchCapped: '{0}k = piso {1}k + {2}k ({5}80% do caminho até a compactação em {3}k: {4})',
+    origLearned: 'aprendido de {0} sessões',
+    origLate: 'aprendido de {0} sessões: trocar nunca compensou no seu histórico, então vale só o limite antes da compactação',
+    origLearning: 'padrão de 150k, ainda aprendendo: nenhum nível de crescimento tem 8 sessões',
+    origFixed: 'fixo em 150k: "adaptive" é false',
+    origConfig: 'threshold_tokens do config',
+    origBandEnv: 'SYNC_RELAY_THRESHOLD',
+    learnedInfo: 'custo da passagem medido: +{0}k de entrada nos primeiros turnos em {1} passagens (+{2} leituras por passagem)',
+    learnedInfoNone: 'custo da passagem: nenhuma passagem no seu histórico ainda, então não entra na conta',
+    learnStarted: 'Lendo seu histórico: o resultado chega como mensagem. /relay status mostra o número.',
     statusTokens: '{0}k tokens',
     on: 'ligado',
     off: 'desligado',
@@ -461,10 +554,10 @@ const MSG = {
     waitingToWrite: 'Aguardando {0} {1} para gravar a passagem...',
     agentOneFinish: 'agente terminar',
     agentManyFinish: 'agentes terminarem',
-    intro: 'Passagem de sessão: quando o contexto passa {0}k acima do início da sessão, o mod grava uma passagem e abre uma sessão nova com ela.',
-    introAutoOn: 'Automático ligado: troca sozinho depois de {0} s, e dá para cancelar. Desligado: você recebe o aviso e decide.',
-    introAutoOff: 'Automático desligado: você recebe o aviso e decide. Ligado: troca sozinho depois de {0} s, e dá para cancelar.',
-    introHow: 'Liga/desliga: botão acima do campo ou /relay auto; /relay button oculta o botão.',
+    intro: 'A sessão principal só delega para subagentes.',
+    introHow: '/relay: troca de sessão agora, levando o que importa',
+    introAuto: '/relay auto: troca sozinha quando o contexto pesar',
+    introStatus: '/relay status: mostra onde você está',
     gotIt: 'Entendi',
     turnAutoOff: 'Desligar automático',
     turnAutoOn: 'Ligar automático',
@@ -473,6 +566,85 @@ const MSG = {
     banner: 'Contexto em {0}k tokens (+{1}k acima do início da sessão): passou do ponto de troca.',
     switchSession: 'Trocar de sessão',
     later: 'Depois',
+  },
+  es: {
+    ready: 'Relevo guardado. Escribe /clear para abrir la sesión nueva con él.',
+    postponed: 'Cambio aplazado: enviaste un mensaje',
+    submitFail: 'No pude pedir el relevo; inténtalo de nuevo',
+    notWritten: 'El relevo no se guardó; la sesión continúa. Haz clic de nuevo o escribe /relay.',
+    noFolder: 'relevo: no encontré la carpeta del usuario',
+    clearRefused: 'relevo: /clear rechazado ({0}); relevo en {1}',
+    canceledAutoOff: 'Cambio cancelado y automático desactivado. Para reactivarlo: /relay auto{0}',
+    autoOn: 'Cambio automático activado',
+    autoOff: 'Cambio automático desactivado',
+    buttonShown: 'Botón visible.',
+    buttonHidden: 'Botón oculto. Para mostrarlo de nuevo: /relay button.',
+    thisSession: ' (solo en esta sesión (SYNC_RELAY_*))',
+    canceledKeep: 'Cambio cancelado; el relevo sigue en {0}',
+    opened: 'Relevo guardado; sesión nueva abierta.',
+    statusLine: 'auto {0} · {1}',
+    statusProgress: '{0}k de {1}k',
+    switching: 'cambiando…',
+    measuring: 'midiendo',
+    cmdDescription: 'Guarda el relevo de esta sesión y abre una nueva con él. "/relay auto" activa o desactiva el cambio automático; "/relay status" muestra el estado; "/relay button" oculta o muestra el botón.',
+    usage: 'Uso: /relay (cambiar ahora), /relay auto (activa o desactiva el cambio automático), /relay status (muestra el estado), /relay learn (aprende el punto de cambio de tu historial) o /relay button (oculta o muestra el botón).',
+    status: 'Bloqueo: {0} · auto: {1} · contexto: {2} · cambio en {3} · relevos: {4} · botón: {5}',
+    modeOff: 'sync_relay: bloqueo DESACTIVADO en esta sesión (sin recordatorio tampoco). /relay on lo reactiva.',
+    modeRemind: 'sync_relay: solo el recordatorio en esta sesión (no se bloquea nada). /relay on devuelve el bloqueo.',
+    modeOn: 'sync_relay: bloqueo ACTIVADO en esta sesión.',
+    modeFailed: 'sync_relay: no se pudo guardar el modo de esta sesión; nada cambió.',
+    originSession: 'esta sesión',
+    originEnv: 'SYNC_RELAY_MODE',
+    originConfig: 'archivo de configuración',
+    originDefault: 'por defecto',
+    aliasOld: 'sync_relay: {0} aún vale, pero se va en la 0.4.0. Usa el nombre SYNC_RELAY_*.',
+    buttonVisible: 'visible',
+    buttonHiddenWord: 'oculto',
+    statusSwitch: '{0}k = base {1}k + {2}k ({5}compactación en {3}k: {4})',
+    statusSwitchCapped: '{0}k = base {1}k + {2}k ({5}80% del camino hasta la compactación en {3}k: {4})',
+    origLearned: 'aprendido de {0} sesiones',
+    origLate: 'aprendido de {0} sesiones: cambiar nunca valió la pena en tu historial, así que solo vale el límite antes de la compactación',
+    origLearning: 'predeterminado de 150k, aún aprendiendo: ningún nivel de crecimiento tiene 8 sesiones',
+    origFixed: 'fijo en 150k: "adaptive" es false',
+    origConfig: 'threshold_tokens de la configuración',
+    origBandEnv: 'SYNC_RELAY_THRESHOLD',
+    learnedInfo: 'costo del relevo medido: +{0}k de entrada en los primeros turnos en {1} relevos (+{2} lecturas por relevo)',
+    learnedInfoNone: 'costo del relevo: aún no hay ningún relevo en tu historial, así que no entra en la cuenta',
+    learnStarted: 'Leyendo tu historial: el resultado llega como mensaje. /relay status muestra el número.',
+    statusTokens: '{0}k tokens',
+    on: 'activado',
+    off: 'desactivado',
+    origEnv: 'CLAUDE_CODE_AUTO_COMPACT_WINDOW',
+    origSettings: 'autoCompactWindow en settings.json',
+    origModel: 'predeterminado del modelo',
+    origPct: ', reducido por CLAUDE_AUTOCOMPACT_PCT_OVERRIDE',
+    alreadySaved: 'El relevo ya está guardado en {0}. Escribe /clear para abrir la sesión nueva con él.',
+    alreadyWriting: 'Ya estoy guardando el relevo.',
+    alreadyWaiting: 'Ya estoy esperando a que terminen los agentes para guardar el relevo.',
+    started: 'Guardando el relevo; la sesión nueva se abre sola cuando esté listo.',
+    agentOne: 'agente',
+    agentMany: 'agentes',
+    waitingFor: 'Esperando {0} {1}…',
+    forceSwitch: 'Cambiar de todos modos',
+    cancel: 'Cancelar',
+    writing: 'Guardando el relevo para abrir la sesión nueva...',
+    counting: 'Cambio automático en {0} s · Cancelar para detenerlo',
+    now: 'Ahora',
+    waitingToWrite: 'Esperando a que {0} {1} para guardar el relevo...',
+    agentOneFinish: 'agente termine',
+    agentManyFinish: 'agentes terminen',
+    intro: 'La sesión principal solo delega en subagentes.',
+    introHow: '/relay: cambia de sesión ahora, llevando lo importante',
+    introAuto: '/relay auto: cambia sola cuando el contexto pese',
+    introStatus: '/relay status: muestra dónde estás',
+    gotIt: 'Entendido',
+    turnAutoOff: 'Desactivar automático',
+    turnAutoOn: 'Activar automático',
+    autoButtonOn: 'sync_relay auto: activado',
+    autoButtonOff: 'sync_relay auto: desactivado',
+    banner: 'Contexto en {0}k tokens (+{1}k sobre el inicio de la sesión): pasó el punto de cambio.',
+    switchSession: 'Cambiar de sesión',
+    later: 'Después',
   },
 } as const
 type MsgKey = keyof (typeof MSG)['en']
@@ -647,11 +819,46 @@ async function definirModo($: Engine, arg: 'off' | 'remind' | 'on'): Promise<str
   }
 }
 
+/**
+ * D of this session, from env, config and learned.json (read on every call: a few hundred bytes), kept in the limiar and origemD atoms.
+ * A missing or unreadable learned.json is the default, never an error. shortcut: re-read at each turn and status; cache by mtime if it shows in a profile.
+ */
+async function atualizarLimiar($: Engine, dado?: Ambiente | null): Promise<number> {
+  const amb = dado === undefined ? await ambiente($).catch((): Ambiente | null => null) : dado
+  const adaptive = amb?.config.adaptive !== false
+  let aprendido: Aprendido | null = null
+  if (adaptive && amb !== null && sobre?.limiar === undefined && amb.config.threshold === undefined) {
+    const arq = arquivoAprendido(amb.windows, amb.env, amb.home === null ? null : amb.windows ? amb.home.replaceAll('/', '\\') : amb.home)
+    if (arq !== null) {
+      try {
+        aprendido = limiarAprendido(String(await $.fs.read(arq)))
+      } catch {
+        // no learned.json yet: the default
+      }
+    }
+  }
+  const { d, origem } = escolherLimiar(sobre?.limiar, amb?.config.threshold, aprendido, adaptive)
+  await update($, limiar, () => d)
+  await update($, origemD, () => ({ origem, adaptive, aprendido }))
+  return d
+}
+
+/** Where D came from, in words, for `/relay status` ("learned from 23 sessions; "). Empty when nothing is known yet. */
+function textoOrigem(od: OrigemD | null): string {
+  if (od === null) return ''
+  if (od.origem === 'env') return tx('origBandEnv') + '; '
+  if (od.origem === 'config') return tx('origConfig') + '; '
+  if (od.origem === 'learned' && od.aprendido) return tx(od.aprendido.fonte === 'tarde' ? 'origLate' : 'origLearned', od.aprendido.n) + '; '
+  return tx(od.adaptive ? 'origLearning' : 'origFixed') + '; '
+}
+
 /** Text of `/relay status`: lock mode, auto, context, switch point (with its origin) and the handoff folder. */
 async function textoStatus($: Engine): Promise<string> {
-  const [ligado, n, pi, lim, comp, botao, amb, pasta, daSessao] = await Promise.all([
+  const amb = await ambiente($).catch((): Ambiente | null => null)
+  await atualizarLimiar($, amb)
+  const [ligado, n, pi, lim, comp, botao, pasta, daSessao, od] = await Promise.all([
     read($, auto), read($, tokens), read($, piso), read($, limiar), read($, compact), read($, botaoFixo),
-    ambiente($).catch((): Ambiente | null => null), pastaPassagens($).catch(() => null), modoDaSessao($),
+    pastaPassagens($).catch(() => null), modoDaSessao($), read($, origemD),
   ])
   const modoEnv = amb?.env.SYNC_RELAY_MODE
   const envValido = modoEnv && ['off', 'remind', 'enforce', 'force'].includes(modoEnv) ? modoEnv : undefined
@@ -664,9 +871,11 @@ async function textoStatus($: Engine): Promise<string> {
     const t = pontoDeTroca(pi, lim, c)
     const [base, pct] = (comp?.origem ?? 'model').split('+')
     const origem = tx(base === 'env' ? 'origEnv' : base === 'settings' ? 'origSettings' : 'origModel') + (pct ? tx('origPct') : '')
-    troca = tx(c !== null && t - pi < lim ? 'statusSwitchCapped' : 'statusSwitch', k(t), k(pi), k(t - pi), c === null ? 0 : k(c), origem)
+    troca = tx(c !== null && t - pi < lim ? 'statusSwitchCapped' : 'statusSwitch', k(t), k(pi), k(t - pi), c === null ? 0 : k(c), origem, textoOrigem(od))
   }
-  return tx('status', `${modo} (${origemModo})`, ligado ? tx('on') : tx('off'), n === null ? tx('measuring') : tx('statusTokens', k(n)), troca, pasta ?? '-', tx(botao ? 'buttonVisible' : 'buttonHiddenWord'))
+  const a = od?.origem === 'learned' ? od.aprendido : null
+  const medido = a === null ? '' : ` · ${(a.nx ?? 0) > 0 ? tx('learnedInfo', Math.round((a.xpost ?? 0) / 1000), a.nx ?? 0, a.xr ?? 0) : tx('learnedInfoNone')}`
+  return tx('status', `${modo} (${origemModo})`, ligado ? tx('on') : tx('off'), n === null ? tx('measuring') : tx('statusTokens', k(n)), troca, pasta ?? '-', tx(botao ? 'buttonVisible' : 'buttonHiddenWord')) + medido
 }
 
 /** Linha de status fixa ($.ui.status: uma por plugin, ao lado da statusLine do usuario): auto, quanto falta, ou trocando. */
@@ -1102,9 +1311,8 @@ async function iniciar($: Engine, via: Via, ehInterativo = interativoModulo): Pr
   await update($, apresentado, () => visto)
   const botaoGuardado = (await doStore('botao')) ?? amb?.config.button ?? true
   await update($, botaoFixo, () => botaoGuardado)
-  lang = resolveLang(amb?.env.SYNC_RELAY_LANG, amb?.config.lang, Intl.DateTimeFormat().resolvedOptions().locale)
-  const limite = sobre?.limiar ?? amb?.config.threshold ?? LIMIAR_ACIMA
-  await update($, limiar, () => limite)
+  lang = resolveLang(amb?.env.SYNC_RELAY_LANG, amb?.config.lang, Intl.DateTimeFormat().resolvedOptions().locale, await lerIdiomaClaude($, amb ?? null))
+  const limite = await atualizarLimiar($, amb)
   await update($, carregado, () => true)
   carregouEmFalha = falha !== null
   if (falha !== null) rastro($, `carregar falhou: ${falha}; usando padroes`)
@@ -1164,6 +1372,14 @@ export const register: Register = on => {
     if (arg === 'button') return { text: await alternarBotao($, 'comando') }
     if (arg === 'status') return { text: await textoStatus($) }
     if (arg === 'off' || arg === 'remind' || arg === 'on') return { text: await definirModo($, arg) }
+    if (arg === 'learn') {
+      // The core hook of the CLI answers the message `relay learn` (reads the history, no model turn); the band cannot run Python itself.
+      // The host refuses a submit made inside a command.run hook (it would wait on the turn the hook holds): a timer sends it after.
+      depois($, 100, () => {
+        void $.prompt.submit({ text: 'relay learn', asUser: true }).catch(() => undefined) // refused: the person can type relay learn
+      })
+      return { text: tx('learnStarted') }
+    }
     if (arg !== '') return { text: tx('usage') }
     const f = await read($, fase)
     if (f === 'pronta') return { text: tx('alreadySaved', await arquivo($)) }
@@ -1210,6 +1426,7 @@ export const register: Register = on => {
     await update($, tokens, () => n)
     const comp = await lerCompactacao($, context.window)
     await update($, compact, () => comp)
+    await atualizarLimiar($).catch(() => undefined)
     if (n !== null) {
       const id = await $.session.id().catch(() => '') // sem id nao ha piso guardado: so a reserva
       let real = n
@@ -1356,9 +1573,10 @@ export const register: Register = on => {
         const resto = await next(e)
         return (
           <Box flexDirection="column">
-            <Text color="cyan">{tx('intro', Math.round((pi === null ? lim : pontoDeTroca(pi, lim, comp?.c ?? null) - pi) / 1000))}</Text>
-            <Text>{ligado ? tx('introAutoOn', CONTAGEM_S) : tx('introAutoOff', CONTAGEM_S)}</Text>
+            <Text color="cyan">{tx('intro')}</Text>
             <Text>{tx('introHow')}</Text>
+            <Text>{tx('introAuto')}</Text>
+            <Text>{tx('introStatus')}</Text>
             <Box>
               <Button key="entendi" label={tx('gotIt')} onPress={() => void apresentar($, false)} />
               <Text> </Text>

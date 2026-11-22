@@ -11,14 +11,17 @@ The main interactive session only orchestrates; work goes to subagents. Standard
 - SessionStart: routing table (from config) for the main session; delivers a pending handoff to a new session
   (`startup`/`clear`), the only one that does in both CLIs (the band mod only triggers the switch); deletes handoff
   files older than 7 days.
-- Stop: warns at the switch point, floor + min(D, 0.8 x (C - floor)): D = `threshold_tokens` (default 150k), C = the CLI's
-  auto-compaction point (see compactacao); not while a subagent runs.
+- Stop: warns at the switch point, floor + min(D, 0.8 x (C - floor)): C = the CLI's auto-compaction point (see compactacao);
+  D = `threshold_tokens` if written, else the point learned from the person's own transcripts (`adaptive`, on by default;
+  see "learned switch point"), else 150k; not while a subagent runs. SessionStart (main interactive session) learns a bit
+  more of the history after it answers; the message `relay learn` or `python3 sync_relay.py learn` learns all of it.
 - SubagentStop: asks once for a shorter report when it passes `report_max_chars`. Holds a subagent (block, at most 2x) while a
   shell or monitor background task still runs.
 
 Config: see README (file `sync_relay/config.json`; env SYNC_RELAY_MODE / _LANG / _CONFIG win over it).
 Any error: do nothing (fail open). Output is ASCII JSON: under a pipe the Windows stdout is cp1252.
 """
+import glob
 import json
 import locale
 import ntpath
@@ -27,9 +30,11 @@ import posixpath
 import re
 import shutil
 import stat
+import statistics
 import sys
 import time
 from fnmatch import fnmatchcase
+from datetime import datetime
 from pathlib import Path
 
 LIVRES = {
@@ -55,7 +60,8 @@ def _camada(claude, codex):
 PADRAO = {
     "mode": "enforce",
     "lang": "auto",
-    "threshold_tokens": 150000,  # optional in the file: absent = this value
+    "threshold_tokens": 150000,  # optional in the file: absent = this value (written = it wins over the learned one)
+    "adaptive": True,  # learn the switch point from the person's own transcripts; false = the fixed rule of v0.1.1
     "button": True,  # read by the band only (fixed button above the prompt); here so the shared file stays valid
     "stop_warning": True,
     "report_max_chars": 4000,
@@ -152,6 +158,8 @@ def mesclar(user):
             if k in ("allowed_tools", "codex_interactive_originators", "read_commands") and not all(isinstance(x, str) for x in v):
                 continue
             c[k] = v
+            if k == "threshold_tokens":
+                c["threshold_escrito"] = True  # not part of PADRAO: written in the file, so it beats the learned point
     return c
 
 
@@ -227,24 +235,55 @@ def handoff_dir(cfg, env, home, nt):
 
 # ---------- i18n ----------
 def lang_conhecido(v):
-    """pt, pt-br, pt_BR, pt-* -> pt-BR; en, en-*, en_* -> en (any case); anything else None. The band repeats this."""
-    m = re.fullmatch(r"(pt|en)(?:[-_].*)?", v.lower(), re.S) if isinstance(v, str) else None
-    return None if not m else "pt-BR" if m.group(1) == "pt" else "en"
+    """pt, pt-br, pt_BR, pt-* -> pt-BR; es, es-*, es_* -> es; en, en-*, en_* -> en (any case); anything else None. The band repeats this."""
+    m = re.fullmatch(r"(pt|en|es)(?:[-_].*)?", v.lower(), re.S) if isinstance(v, str) else None
+    return None if not m else {"pt": "pt-BR", "es": "es", "en": "en"}[m.group(1)]
 
 
-def escolher_lang(cfg_lang, env, getlocale=locale.getlocale):
-    """The env var wins only if it names a language we know; then the config; then the system."""
+def lang_livre(v):
+    """A free language name (Claude Code's `language`, a system locale): the codes above, or a name that has port / span|espa / engl in it
+    ("Português", "español", "English (US)"); anything else None. The band repeats this."""
+    if not isinstance(v, str):
+        return None
+    s = v.strip().lower()
+    if lang_conhecido(s):
+        return lang_conhecido(s)
+    for palavra, lang in (("port", "pt-BR"), ("span", "es"), ("espa", "es"), ("engl", "en")):
+        if palavra in s:
+            return lang
+    return None
+
+
+def idioma_do_claude(cli, cwd, env, home):
+    """Raw `language` of Claude Code: .claude/settings.local.json, then .claude/settings.json in the cwd, then the user's
+    settings.json (CLAUDE_CONFIG_DIR or ~/.claude): Claude Code's own precedence, the first file that sets it wins. Codex has no such key."""
+    if cli != "claude":
+        return None
+    pastas = [os.path.join(cwd, ".claude") if isinstance(cwd, str) and cwd else None]
+    arquivos = [(pastas[0], "settings.local.json"), (pastas[0], "settings.json"),
+                (env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "settings.json")]
+    for pasta, nome in arquivos:
+        j = _json_dict(os.path.join(pasta, nome)) if pasta else None
+        if j and isinstance(j.get("language"), str) and j["language"].strip():
+            return j["language"]
+    return None
+
+
+def escolher_lang(cfg_lang, env, getlocale=locale.getlocale, claude=None):
+    """env SYNC_RELAY_LANG, then config `lang` (unknown or auto: skipped), then Claude Code's `language` (raw string), then the system."""
     for v in (env.get("SYNC_RELAY_LANG"), cfg_lang):
         if lang_conhecido(v):
             return lang_conhecido(v)
+    if lang_livre(claude):  # an unknown name: the system decides
+        return lang_livre(claude)
     for k in ("LC_ALL", "LC_MESSAGES", "LANG"):  # POSIX precedence; the first one set wins
         if env.get(k):
-            return "pt-BR" if env[k].lower().startswith("pt") else "en"
+            return lang_livre(env[k]) or "en"
     try:
         loc = (getlocale()[0] or "").lower()  # Windows: no LANG, the locale module knows
     except (ValueError, TypeError):
         loc = ""
-    return "pt-BR" if loc.startswith(("pt", "portuguese")) else "en"
+    return lang_livre(loc) or "en"
 
 
 def _carregar(nome):
@@ -835,15 +874,596 @@ def limite_codex(env, home):
     return None
 
 
-def troca_da_sessao(d, cli, cfg, env, home, piso):
-    """Switch point of this session (see ponto_de_troca); reads the model from the transcript, the CLI's own config
-    files from CLAUDE_CONFIG_DIR / CODEX_HOME (or ~/.claude, ~/.codex). Anything unreadable is ignored."""
+def troca_da_sessao(d, cli, cfg, env, home, piso, nt=os.name == "nt"):
+    """(switch point of this session, origin of D, learned entry or None). See ponto_de_troca; reads the model from the
+    transcript, the CLI's own config files from CLAUDE_CONFIG_DIR / CODEX_HOME (or ~/.claude, ~/.codex), and D from
+    limiar_efetivo. Anything unreadable is ignored."""
     if cli == "codex":
         c, _ = compactacao(cli, None, env, None, limite_codex(env, home))
     else:
         settings = _json_dict(os.path.join(env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "settings.json"))
         c, _ = compactacao(cli, modelo_do_transcript(d.get("transcript_path")), env, settings, None)
-    return ponto_de_troca(piso, cfg["threshold_tokens"], c)
+    lim, origem, e = limiar_efetivo(cfg, cli, env, home, nt)
+    if c is None and e and e.get("fonte") == "tarde":  # 'late' means "wait for the guard before compaction": with no C there is no guard
+        lim, origem, e = PADRAO["threshold_tokens"], "default", None
+    return ponto_de_troca(piso, lim, c), origem, e
+
+
+# ---------- learned switch point (v0.3) ----------
+# D (growth above the floor at which switching pays) is learned from the person's own transcripts. Numbers only (tokens, ids,
+# timestamps, tool names), kept in a local folder beside the handoffs folder; nothing leaves the machine. The model of cost,
+# in units of the base input price of the model that answered: docs/how-it-works.md.
+GRADE = tuple(range(10_000, 900_001, 10_000))  # resolution of the search, not a range for the result: the only cap is physical (ponto_de_troca)
+MIN_SESSOES = 8  # sessions that reached a growth level before it counts
+H_TOK, K_H, O_H, SAIDA = 3000, 2, 2500, 5  # assumptions: handoff size, turns the handoff turn re-reads, its output tokens, output/input price
+K_POS = 5  # first turns of a new session after the opening one: measured against that session's own normal rhythm
+MIN_PAI = 50_000  # a session is the parent of the next one only if it grew this much
+JANELA_FILHA = 30 * 60  # a child opens within 30 min of its parent's last request (VALIDADE_HANDOFF)
+RETENCAO = 90 * 86400
+MAX_LINHAS = 300  # per CLI
+ORCAMENTO_GANCHO_S = 5  # `relay learn` runs inside a hook with a 10 s limit: half of it, the clock checked at every line
+ORCAMENTO_S = 20.0  # time one learner child may take; nobody waits for it (it runs detached, after the hook answered)
+TRAVA_S = 120  # a learner lock older than this is a dead child (ORCAMENTO_S plus the file being read): take it over
+LEITURAS = ("Read", "Grep", "Glob")
+MAX_D = 10_000_000  # integrity of learned.json only: the learned point has no range
+
+
+def base_aprendizado(env, home, nt):
+    """<state>/sync_relay: stats/ and learned.json live here, never in a configured handoff_dir (it may hold notes)."""
+    return (ntpath if nt else posixpath).dirname(handoff_dir({}, env, home, nt))
+
+
+def caminho_aprendido(env, home, nt):
+    return _join(nt)(base_aprendizado(env, home, nt), "learned.json")
+
+
+def pasta_stats(env, home, nt):
+    return _join(nt)(base_aprendizado(env, home, nt), "stats")
+
+
+def _inteiro_json(v):
+    """The integer a JSON number holds: 140000 or 140000.0 (the band's Number.isInteger sees both the same); never a bool; else None."""
+    return v if type(v) is int else int(v) if type(v) is float and v.is_integer() else None
+
+
+def validar_aprendido(texto, cli):
+    """The entry of learned.json for this CLI if the file is valid (tests/vectors/paths.json: adaptive_cases), else None.
+    The band repeats this rule."""
+    try:
+        j = json.loads(texto)
+    except (ValueError, RecursionError, TypeError):
+        return None
+    e = j.get(cli) if isinstance(j, dict) and _inteiro_json(j.get("v")) == 1 else None
+    if not isinstance(e, dict):
+        return None
+    d, n = _inteiro_json(e.get("d")), _inteiro_json(e.get("n"))
+    return {**e, "d": d, "n": n} if d is not None and n is not None and 1 <= d <= MAX_D and n >= MIN_SESSOES else None
+
+
+def escolher_limiar(env_band, escrito, aprendido, adaptive):
+    """(D, origin): band env var (one session) > threshold_tokens written in the config > learned entry (adaptive on) > 150000.
+    The band repeats this rule."""
+    if env_band:
+        return env_band, "env"
+    if escrito:
+        return escrito, "config"
+    if adaptive and aprendido:
+        return aprendido["d"], "learned"
+    return PADRAO["threshold_tokens"], "default"
+
+
+def limiar_efetivo(cfg, cli, env, home, nt):
+    """(D, origin, learned entry or None) for the core: no band env var here."""
+    e = None
+    if cfg["adaptive"] and not cfg.get("threshold_escrito"):
+        try:
+            with open(caminho_aprendido(env, home, nt), encoding="utf-8-sig") as f:
+                e = validar_aprendido(f.read(65536), cli)
+        except (OSError, ValueError):
+            pass
+    d, origem = escolher_limiar(None, cfg["threshold_tokens"] if cfg.get("threshold_escrito") else None, e, cfg["adaptive"])
+    return d, origem, e
+
+
+def preco_modelo(cli, modelo):
+    """(r, tier limit, tier multiplier): cache read price over the base input price, and the long-prompt tier (everything x mult
+    above the limit). Docs checked 20/11/2026: platform.claude.com/docs/en/about-claude/pricing (Opus 5.5 and Sonnet 5.5 read x0.05,
+    Fable and Mythos 5.1-5.2 x0.025, the rest x0.1; Haiku 5.5 x5 over 100k) and developers.openai.com/api/docs/pricing (gpt-6.2-sol
+    and gpt-6.1-sol cached x0.05, the rest x0.1; gpt-6.2-sol x2 over 272k). Unknown model: 0.1, no tier."""
+    m = (modelo or "").lower().replace(".", "-")
+    if cli == "codex":
+        if re.search(r"gpt-6-2-sol(?![0-9])", m):
+            return 0.05, 272000, 2
+        return (0.05 if re.search(r"gpt-6-1-sol(?![0-9])", m) else 0.1), 0, 1
+    if re.search(r"(fable|mythos)-5-[12](?![0-9])", m):
+        return 0.025, 0, 1
+    if re.search(r"(opus|sonnet)-5-5(?![0-9])", m):
+        return 0.05, 0, 1
+    return (0.1, 100000, 5) if re.search(r"haiku-5-5(?![0-9])", m) else (0.1, 0, 1)
+
+
+SAL = ""  # random per machine (the `salt` file beside learned.json), set by aprender(); the project hash is useless without it
+
+
+def hash_proj(texto):
+    """16 hex digits: SHA-256 of the local salt and the project folder. The salt never leaves the machine, so a list of
+    candidate folder names cannot confirm which projects the stats come from."""
+    import hashlib  # lazy: the hooks that do not learn never pay for it
+    return hashlib.sha256((SAL + "\0" + texto).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def carregar_sal(base, nt):
+    """The local salt (created once, 0600), or None if it cannot be read or written. Callers hold learn.lock: no race."""
+    caminho = _join(nt)(base, "salt")
+    try:
+        with open(caminho, encoding="ascii") as f:
+            sal = f.read(64).strip()
+        if len(sal) >= 32:
+            return sal
+    except (OSError, ValueError):
+        pass
+    try:
+        sal = os.urandom(16).hex()
+        fd = os.open(caminho, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(sal)
+        return sal
+    except OSError:
+        return None
+
+
+def novo_estado(cli):
+    """What is kept per transcript (stats/<cli>-<h8>.json): counters, no text. off = bytes consumed, ult = the last response."""
+    return {"v": 1, "cli": cli, "off": 0, "ok": False, "ign": 0, "ult": None, "n": 0, "piso": 0, "e0": 0.0, "sk": 0.0, "nk": 0,
+            "maxg": 0, "cruz": {}, "pf": [], "sf": 0.0, "nf": 0, "rp": 0, "rs": 0, "nr": 0, "m": [0.1, 0, 1], "t0": 0, "t1": 0, "proj": "", "mt": 0}
+
+
+def _i(v):
+    return v if type(v) is int and v > 0 else 0
+
+
+def _ts(v):
+    try:
+        return int(datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp())
+    except (ValueError, AttributeError, TypeError, OverflowError, OSError):
+        return 0
+
+
+def _pedido(e, t, x, fresco, lido, falha, w):
+    """One response. x = context, fresco = input paid at the entry or write price, lido = tokens read from cache, falha = the
+    cache missed (more than half of the context was written), w = write price over the entry price. Costs in base input tokens."""
+    r, lim, mult = e["m"]
+    f = mult if lim and x > lim else 1
+    custo = (fresco + r * lido) * f
+    e["n"] += 1
+    e["t0"] = e["t0"] or t
+    e["t1"] = max(e["t1"], t)
+    if e["n"] == 1:
+        e["piso"] = x  # measured: whatever the API counted in the first response (CLAUDE.md, MCP, skills and all)
+        e["e0"] = max(0.0, custo - r * f * x)  # what opening a session costs beyond a cache read of its floor
+        return
+    e["sk"] += (w if falha else r) * f  # what a token cut from the context saves on this response
+    e["nk"] += 1
+    g = x - e["piso"]
+    if g > e["maxg"]:
+        for y in GRADE:
+            if e["maxg"] < y <= g:
+                e["cruz"][str(y)] = e["n"]  # the response at which the session crossed y above its floor
+        e["maxg"] = g
+    if e["n"] <= 1 + K_POS:
+        e["pf"].append(fresco * f)
+    else:
+        e["sf"] += fresco * f
+        e["nf"] += 1
+
+
+def _linha_claude(e, j, orig, primeira):
+    if j.get("type") != "assistant" or j.get("isSidechain") or j.get("entrypoint") != "cli":
+        return
+    m = j.get("message")
+    u = m.get("usage") if isinstance(m, dict) else None
+    if not isinstance(u, dict):
+        return
+    h = fnv1a(str(m.get("id") or j.get("requestId")))
+    if h != e["ult"]:  # one response is several lines with the same id and usage
+        cc = u.get("cache_creation") if isinstance(u.get("cache_creation"), dict) else {}
+        e5, e1 = _i(cc.get("ephemeral_5m_input_tokens")), _i(cc.get("ephemeral_1h_input_tokens"))
+        if not (e5 or e1):
+            e5 = _i(u.get("cache_creation_input_tokens"))
+        ent, lido = _i(u.get("input_tokens")), _i(u.get("cache_read_input_tokens"))
+        x = ent + lido + e5 + e1
+        if x <= 0 or str(m.get("model") or "").startswith("<"):
+            return
+        e["ult"] = h
+        e["m"] = list(preco_modelo("claude", m.get("model")))
+        escrita = 1.25 * e5 + 2 * e1
+        _pedido(e, _ts(j.get("timestamp")), x, ent + escrita, lido, (e5 + e1) * 2 > x, escrita / (e5 + e1) if e5 + e1 else 1)
+        e["nr"] += e["n"] > 1 + K_POS  # responses of the session's normal rhythm
+    c = m.get("content")
+    if e["n"] >= 2 and isinstance(c, list):  # Read calls of this response: how much the session re-reads
+        k = sum(1 for b in c if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in LEITURAS)
+        if e["n"] <= 1 + K_POS:
+            e["rp"] += k
+        else:
+            e["rs"] += k
+
+
+def _linha_codex(e, j, orig, primeira):
+    p = j.get("payload")
+    if not isinstance(p, dict):
+        return
+    if primeira:  # header: interactive originator, not a subagent (source is an object there)
+        if j.get("type") != "session_meta" or p.get("originator") not in orig or isinstance(p.get("source"), dict):
+            e["ign"] = 1
+        e["proj"] = hash_proj(str(p.get("cwd") or ""))
+        return
+    if j.get("type") == "turn_context":
+        e["m"] = list(preco_modelo("codex", p.get("model")))
+    info = p.get("info") if j.get("type") == "event_msg" and p.get("type") == "token_count" else None
+    if not isinstance(info, dict):
+        return
+    tot = (info.get("total_token_usage") or {}).get("total_tokens") if isinstance(info.get("total_token_usage"), dict) else None
+    u = info.get("last_token_usage")
+    if type(tot) is not int or tot == e["ult"] or not isinstance(u, dict):
+        return  # the event repeats: a request is a change of total_tokens
+    x, cached = _i(u.get("input_tokens")), _i(u.get("cached_input_tokens"))
+    if x <= 0:
+        return
+    e["ult"] = tot
+    _pedido(e, _ts(j.get("timestamp")), x, x - cached, cached, (x - cached) * 2 > x, 1)  # no write surcharge in the pricing page [assumption]
+    # shortcut: Codex rollouts are not scanned for read calls (only tokens); add it when a rollout field names them
+
+
+def ler_pedidos(cli, caminho, e, prazo=None, orig=()):
+    """Reads the COMPLETE lines after e['off'] and adds them to the state e (incremental: a line being written is read next
+    time). Stops at the monotonic time prazo. e['ok'] = everything consumed. Nothing is kept but numbers."""
+    quick = (b'"assistant"',) if cli == "claude" else (b'"token_count"', b'"turn_context"')
+    try:
+        with open(caminho, "rb") as f:
+            tam = os.fstat(f.fileno()).st_size
+            f.seek(e["off"])
+            for bruto in f:
+                if not bruto.endswith(b"\n"):
+                    break
+                primeira = e["off"] == 0
+                e["off"] += len(bruto)
+                if primeira and cli == "codex" or any(q in bruto for q in quick):
+                    try:
+                        j = json.loads(bruto)
+                    except (ValueError, RecursionError):
+                        j = None
+                    if isinstance(j, dict):
+                        (_linha_claude if cli == "claude" else _linha_codex)(e, j, orig, primeira)
+                    elif primeira and cli == "codex":
+                        e["ign"] = 1  # no valid header: not a session we can tell is interactive
+                if e["ign"]:
+                    break
+                if prazo is not None and time.monotonic() > prazo:  # every line: a few MB of lines must not outlive the hook's 10 s
+                    break
+            e["ok"] = e["off"] >= tam or bool(e["ign"])
+    except (OSError, RecursionError):
+        pass
+    return e
+
+
+def ponto_aprendido(estados):
+    """The learned point from per-transcript states: {d, n, fonte, ...} or None (fewer than MIN_SESSOES sessions at every growth
+    level: cold, the caller uses the rule of v0.1.1). d = the smallest growth Y (above the floor) where, for the sessions that got there,
+    the 25th percentile of the responses still to come (their own and those of the sessions that continued them) is at least the
+    break-even N*(Y) = S(Y) / (kappa (Y - H)), S(Y) = K_H kappa (P + Y) + SAIDA O_H + E0 + X, X = measured cost of the first turns after
+    a handoff. No Y pays: 'tarde', d = the end of the grid (the cap before compaction decides). No range of its own."""
+    ss = [e for e in estados if e.get("ok") and not e.get("ign") and e["n"] >= 3]
+    nk = sum(e["nk"] for e in ss)
+    if not ss or not nk:
+        return None
+    kappa = sum(e["sk"] for e in ss) / nk
+    # chain: a session that opens right after another of the same project (same folder) continues it; no marker needed, so it
+    # works on the history that already exists. One child per parent.
+    filhos, adotados = {i: [] for i in range(len(ss))}, set()
+    for j in sorted(range(len(ss)), key=lambda k: ss[k]["t0"]):
+        c = ss[j]
+        cand = [(p["t1"], i) for i, p in enumerate(ss) if i != j and i not in adotados and c["t0"] and p["proj"] == c["proj"]
+                and p["maxg"] >= MIN_PAI and p["t1"] < c["t0"] <= p["t1"] + JANELA_FILHA]
+        if cand:
+            pai = max(cand)[1]
+            adotados.add(pai)
+            filhos[pai].append(j)
+    tot = {}
+
+    def pedidos(i):  # its responses plus those of every session that continued it
+        if i not in tot:
+            tot[i] = ss[i]["n"] + sum(pedidos(k) for k in filhos[i])
+        return tot[i]
+    extras, leituras = [], []
+    for lista in filhos.values():
+        for k in lista:
+            c = ss[k]
+            if len(c["pf"]) == K_POS and c["nf"] >= 3:  # the first turns against the session's own later rhythm
+                extras.append(max(0.0, sum(c["pf"]) - K_POS * c["sf"] / c["nf"]))
+                if c["nr"]:
+                    leituras.append(max(0.0, c["rp"] - K_POS * c["rs"] / c["nr"]))
+    xpost = statistics.median(extras) if extras else 0.0  # read calls are already inside these tokens: shown, not added
+    e0, piso = statistics.median(e["e0"] for e in ss), statistics.median(e["piso"] for e in ss)
+    suporte, d = False, None
+    for y in GRADE:
+        rs = sorted(ss[i]["n"] - ss[i]["cruz"][str(y)] + sum(pedidos(k) for k in filhos[i]) for i in range(len(ss)) if str(y) in ss[i]["cruz"])
+        if len(rs) < MIN_SESSOES:
+            continue
+        suporte = True
+        if y > H_TOK and rs[len(rs) // 4] * kappa * (y - H_TOK) >= K_H * kappa * (piso + y) + SAIDA * O_H + e0 + xpost:
+            d, n = y, len(rs)
+            break
+    if not suporte:
+        return None
+    fonte, d, n = ("aprendido", d, n) if d else ("tarde", GRADE[-1], len(ss))
+    return {"d": d, "n": n, "fonte": fonte, "q": 25, "kappa": round(kappa, 4), "e0": int(e0), "xpost": int(xpost), "nx": len(extras),
+            "xr": round(statistics.median(leituras), 1) if leituras else 0, "sess": len(ss)}
+
+
+def salvar_estado(pasta, nome, e):
+    """Atomic: temporary file + replace (two session starts at once never leave half a file)."""
+    tmp = os.path.join(pasta, "%s.%d.tmp" % (nome, os.getpid()))
+    with open(tmp, "w", encoding="ascii") as f:
+        json.dump(e, f, separators=(",", ":"))
+    os.replace(tmp, os.path.join(pasta, nome))
+
+
+def _carregar_estado(caminho, cli):
+    try:
+        with open(caminho, encoding="ascii") as f:
+            e = json.load(f)
+        return {**novo_estado(cli), **e} if isinstance(e, dict) and e.get("v") == 1 and e.get("cli") == cli else None
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def listar_transcripts(cli, env, home):
+    """[(mtime, path, size)] of the transcripts no older than RETENCAO, newest first: Claude
+    <CLAUDE_CONFIG_DIR or ~/.claude>/projects/*/*.jsonl; Codex <CODEX_HOME or ~/.codex>/sessions/**/rollout-*.jsonl."""
+    if cli == "claude":
+        achados = glob.glob(os.path.join(glob.escape(os.path.join(env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "projects")), "*", "*.jsonl"))
+    else:
+        achados = glob.glob(os.path.join(glob.escape(os.path.join(env.get("CODEX_HOME") or os.path.join(home, ".codex"), "sessions")), "**", "rollout-*.jsonl"), recursive=True)
+    out = []
+    for p in achados:
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) and time.time() - st.st_mtime <= RETENCAO:
+            out.append((st.st_mtime, p, st.st_size))
+    return sorted(out, reverse=True)
+
+
+def _limpar_tmp(agora, *pastas):
+    """A *.tmp left by a process that died between the write and os.replace: gone after 10 minutes."""
+    for pasta in pastas:
+        try:
+            for en in os.scandir(pasta):
+                try:
+                    if en.name.endswith(".tmp") and en.is_file(follow_symlinks=False) and agora - en.stat().st_mtime > 600:
+                        os.remove(en.path)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+
+def aprender(cli, env, home, nt, prazo_s, orig, trava=None):
+    """Reads what is new in the transcripts (newest first) within prazo_s seconds, keeps the per-transcript numbers, and rewrites
+    this CLI's entry of learned.json (the other CLI's entry stays). Callers hold learn.lock (trava: its path, touched as it goes).
+    None if the folder is not safe (a link or junction is refused). Otherwise a summary: res (the entry or None), feitos
+    (transcripts finished), restantes (still to read), total.
+    One ranking decides both what is read and what is kept: the mtime of the transcript (of the state, once the transcript is gone),
+    newest first, at most RETENCAO old, at most MAX_LINHAS that count (ignored sessions do not). What falls out of it is deleted and never read, so nothing is read twice."""
+    global SAL
+    fim = time.monotonic() + prazo_s
+    base, j = base_aprendizado(env, home, nt), _join(nt)
+    pst = j(base, "stats")
+    if pasta_segura(base, True) is None or pasta_segura(pst, True) is None:
+        return None
+    sal = carregar_sal(base, nt)
+    if sal is None:
+        return None
+    SAL, agora = sal, time.time()
+    _limpar_tmp(agora, base, pst)
+    rank = {}  # state file name -> [key, (transcript, size) or None, state or None]
+    for mt, p, tam in listar_transcripts(cli, env, home):
+        rank["%s-%s.json" % (cli, fnv1a(os.path.basename(p)))] = [mt, (p, tam), None]
+    for en in os.scandir(pst):
+        if en.name.startswith(cli + "-") and en.name.endswith(".json"):
+            e = _carregar_estado(en.path, cli)
+            r = rank.setdefault(en.name, [(e or {}).get("mt") or (e or {}).get("t1") or en.stat().st_mtime, None, None])
+            r[2] = e
+    ordem = sorted(rank, key=lambda n: (rank[n][0], n), reverse=True)
+    vivos = [n for n in ordem if (rank[n][1] or rank[n][2]) and agora - rank[n][0] <= RETENCAO]  # a corrupt state of a gone transcript is dropped
+    for n in set(rank) - set(vivos):
+        try:
+            os.remove(j(pst, n))
+        except OSError:
+            pass
+    feitos = restantes = 0
+    contados = 0  # MAX_LINHAS counts sessions that count; ignored ones (exec, subagents: ~99% of Codex history) are one-line states
+    for n in list(vivos):
+        if rank[n][2] and rank[n][2]["ign"] and rank[n][1] and rank[n][2]["off"] <= rank[n][1][1]:
+            continue
+        if contados >= MAX_LINHAS:
+            vivos.remove(n)
+            try:
+                os.remove(j(pst, n))
+            except OSError:
+                pass
+            continue
+        contados += 1
+        if rank[n][1] is None:
+            continue  # the CLI already deleted this transcript: its numbers still count until they expire
+        p, tam = rank[n][1]
+        e = rank[n][2] or novo_estado(cli)
+        if e["off"] > tam:  # the file shrank: another one
+            e = novo_estado(cli)
+        if e["ign"] or (e["ok"] and e["off"] >= tam):
+            continue
+        if time.monotonic() > fim:
+            restantes += 1
+            continue
+        if cli == "claude":
+            e["proj"] = hash_proj(os.path.basename(os.path.dirname(p)))
+        e["mt"] = int(rank[n][0])
+        ler_pedidos(cli, p, e, fim, orig)
+        salvar_estado(pst, n, e)
+        rank[n][2] = e
+        contados -= bool(e["ign"])
+        if e["ok"]:
+            feitos += 1
+        else:
+            restantes += 1
+        if trava:
+            try:
+                os.utime(trava)  # alive: another start must not take the lock over
+            except OSError:
+                pass
+    res = ponto_aprendido([rank[n][2] for n in vivos if rank[n][2] is not None])
+    arq = j(base, "learned.json")
+    atual = _json_dict(arq) or {}
+    novo = {"v": 1, "em": int(agora), **{k: v for k, v in atual.items() if k in ("claude", "codex") and k != cli and isinstance(v, dict)}}
+    if res:
+        novo[cli] = res
+    tmp = "%s.%d.tmp" % (arq, os.getpid())
+    with open(tmp, "w", encoding="ascii") as f:
+        json.dump(novo, f, separators=(",", ":"))
+    os.replace(tmp, arq)
+    return {"res": res, "feitos": feitos, "restantes": restantes, "total": sum(1 for n in vivos if rank[n][1])}
+
+
+def aprender_com_trava(cli, env, home, nt, prazo_s, orig):
+    """aprender() holding learn.lock, like the background child: `relay learn` and `learn` never rewrite learned.json at the same time
+    as it. {"ocupado": True} if another learner holds the lock; None if the folder is unusable."""
+    nonce = nova_nonce()
+    trava = pegar_trava(env, home, nt, nonce)
+    if not trava:
+        return None if pasta_segura(base_aprendizado(env, home, nt), True) is None else {"ocupado": True}
+    try:
+        return aprender(cli, env, home, nt, prazo_s, orig, trava)
+    finally:
+        soltar_trava(trava, nonce)
+
+
+def resumo_aprendizado(cfg, cli, env, home, nt, t):
+    """Text of the `relay learn` message: what was learned, from how many sessions, and what is left of the history."""
+    if not cfg["adaptive"]:
+        return t("learn_off")
+    r = aprender_com_trava(cli, env, home, nt, ORCAMENTO_GANCHO_S, cfg["codex_interactive_originators"]) or {}
+    if r.get("ocupado"):
+        return t("learn_busy")
+    res = r.get("res")
+    if not res:
+        txt = t("learn_cold")
+    elif res["fonte"] == "tarde":
+        sem_limite = cli == "codex" and not limite_codex(env, home)  # no C: troca_da_sessao falls back to the default D
+        txt = t("learn_late_no_limit" if sem_limite else "learn_late", n=res["n"])
+    else:
+        txt = t("learn_done", d=res["d"] // 1000, n=res["n"], x=res["xpost"] // 1000, nx=res["nx"])
+    return txt + (" " + t("learn_partial", left=r["restantes"]) if r.get("restantes") else "")
+
+
+def aprender_no_terminal(args, env, home, nt):
+    """`python sync_relay.py learn [claude|codex]`: reads all the history (no budget) and prints numbers only."""
+    cfg = ler_config(env, home, nt)
+    for cli in [a for a in args if a in ("claude", "codex")] or ["claude", "codex"]:
+        if not cfg["adaptive"]:
+            sys.stdout.write("%s: adaptive=off\n" % cli)
+            continue
+        r = aprender_com_trava(cli, env, home, nt, 3600, cfg["codex_interactive_originators"])
+        res = (r or {}).get("res")
+        if r and r.get("ocupado"):
+            sys.stdout.write("%s: busy\n" % cli)
+        elif not r:
+            sys.stdout.write("%s: folder=unusable\n" % cli)
+        elif not res:
+            sys.stdout.write("%s: source=cold transcripts=%d left=%d\n" % (cli, r["total"], r["restantes"]))
+        else:
+            sys.stdout.write("%s: d=%d n=%d source=%s kappa=%s e0=%d xpost=%d handoffs=%d sessions=%d transcripts=%d left=%d\n" % (
+                cli, res["d"], res["n"], "learned" if res["fonte"] == "aprendido" else "late", res["kappa"], res["e0"], res["xpost"],
+                res["nx"], res["sess"], r["total"], r["restantes"]))
+    sys.stdout.flush()
+
+
+def nova_nonce():
+    return "%d-%s" % (os.getpid(), os.urandom(6).hex())
+
+
+def pegar_trava(env, home, nt, nonce=""):
+    """learn.lock in the learner's folder, holding the owner's nonce: one learner at a time. Its path if taken, None if one is
+    running (or the folder is unsafe). shortcut: taking over an old lock is not atomic (two starts in the same instant could both
+    run; the writes are atomic, so the cost is one wasted read); upgrade with an O_EXCL takeover file if it is ever seen."""
+    base = base_aprendizado(env, home, nt)
+    if pasta_segura(base, True) is None:
+        return None
+    caminho = _join(nt)(base, "learn.lock")
+    for _ in range(2):
+        try:
+            fd = os.open(caminho, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            try:
+                os.write(fd, nonce.encode("ascii", "replace"))
+            finally:
+                os.close(fd)
+            return caminho
+        except FileExistsError:
+            try:
+                if time.time() - os.stat(caminho).st_mtime <= TRAVA_S:
+                    return None
+                os.remove(caminho)  # the child died without releasing it
+            except OSError:
+                return None
+        except OSError:
+            return None
+    return None
+
+
+def soltar_trava(caminho, nonce=""):
+    """Deletes the lock only if it is still this owner's (an old lock may have been taken over by another learner)."""
+    try:
+        with open(caminho, encoding="ascii", errors="replace") as f:
+            dono = f.read(128)
+        if dono == nonce:
+            os.remove(caminho)
+    except OSError:
+        pass
+
+
+def aprender_em_segundo_plano(cli, env, home, nt, nonce=""):
+    """The detached child (`learn-bg <cli> <nonce>`): learns within ORCAMENTO_S, releases the lock the parent took (if still its), never raises."""
+    trava = _join(nt)(base_aprendizado(env, home, nt), "learn.lock")
+    try:
+        cfg = ler_config(env, home, nt)
+        if cfg["adaptive"]:
+            aprender(cli, env, home, nt, ORCAMENTO_S, cfg["codex_interactive_originators"], trava)
+    except Exception:
+        pass
+    finally:
+        soltar_trava(trava, nonce)
+
+
+def aprender_no_inicio(d, cli, env, home, nt):
+    """After the SessionStart answer is written: start the learner as a detached child (the CLI waits for this process, not for the
+    child), one at a time. Only the main interactive session (not claude -p, a subagent or automation), not after a compaction,
+    never with adaptive off."""
+    if d.get("hook_event_name") != "SessionStart" or d.get("source") == "compact":
+        return
+    cfg = ler_config(env, home, nt)
+    if not (cfg["adaptive"] and tipo_sessao(d, cli, cfg, env, modo(cfg, env) == "force") is True):
+        return
+    nonce = nova_nonce()
+    trava = pegar_trava(env, home, nt, nonce)
+    if not trava:
+        return
+    try:
+        import subprocess  # lazy: the hooks that do not learn never pay for it
+        nulo = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        extra = {"creationflags": 0x00000008 | 0x00000200} if nt else {"start_new_session": True}  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "learn-bg", cli, nonce], env=env, cwd=home, **nulo, **extra)
+    except Exception:
+        soltar_trava(trava, nonce)
 
 
 # ---------- output ----------
@@ -977,6 +1597,8 @@ def processar(d, cli, env, home, nt):
     env, antigos = aliasar(env)
     cfg = ler_config(env, home, nt)
     texto = " ".join(d["prompt"].lower().split()).lstrip("/") if evento == "UserPromptSubmit" and isinstance(d.get("prompt"), str) else ""
+    if texto == "relay learn":  # learn the whole history now; the answer is the hook's, no model turn
+        return {"decision": "block", "reason": resumo_aprendizado(cfg, cli, env, home, nt, Textos(escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home))))}, None
     pedido = texto in PALAVRAS_HANDOFF
     troca = texto[:6] == "relay " and texto[6:] in MODOS_SESSAO  # `relay off|remind|on`, the whole message
     # SessionStart creates too: it must resolve the folder exactly as the request did, or the handoff is never found
@@ -998,7 +1620,7 @@ def processar(d, cli, env, home, nt):
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
                                        "permissionDecisionReason": "sync_relay: this session's own handoff file"}}, None
     tipo = tipo_sessao(d, cli, cfg, env, m == "force", ignorar_sub=evento == "SubagentStop")
-    t = Textos(escolher_lang(cfg["lang"], env))
+    t = Textos(escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home)))
     aviso = None
     if tipo is None:  # self-check: say it once, never deny; the handoff still works, only the lock stays out
         if m != "off" and avisar_uma_vez(d, pasta):
@@ -1079,10 +1701,10 @@ def processar(d, cli, env, home, nt):
     if evento == "Stop" and not d.get("stop_hook_active") and not sub_vivo and (cli != "claude" or cfg["stop_warning"]):
         n, piso = tokens_e_piso(d.get("transcript_path"), cli)
         if n and piso is not None:
-            troca = troca_da_sessao(d, cli, cfg, env, home, piso)
+            troca, origem, aprendido = troca_da_sessao(d, cli, cfg, env, home, piso, nt)
             if n >= troca:
-                return {"systemMessage": t("stop_warning", total=n // 1000, extra=(n - piso) // 1000,
-                                           limit=troca // 1000)}, None
+                return {"systemMessage": t("stop_warning", total=n // 1000, extra=(n - piso) // 1000, limit=troca // 1000,
+                                           origin=t("origin_learned", n=aprendido["n"]) if origem == "learned" else "")}, None
     if evento == "SubagentStop" and lembra and not d.get("stop_hook_active"):
         # Claude Code sends every Bash over ~180 s to the background; the subagent would end and its result never come back
         tarefas = d.get("background_tasks") if isinstance(d.get("background_tasks"), list) else []
@@ -1098,6 +1720,10 @@ def processar(d, cli, env, home, nt):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "learn":
+        return aprender_no_terminal(sys.argv[2:], os.environ, str(Path.home()), os.name == "nt")
+    if len(sys.argv) > 2 and sys.argv[1] == "learn-bg":
+        return aprender_em_segundo_plano(sys.argv[2], os.environ, str(Path.home()), os.name == "nt", sys.argv[3] if len(sys.argv) > 3 else "")
     cli = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("claude", "codex") else "claude"
     try:  # a hook never takes the session down
         # utf-8-sig: Windows PowerShell 5.1 pipes stdin with a BOM when $OutputEncoding is UTF-8
@@ -1114,6 +1740,10 @@ def main():
     except Exception:
         if devolver:  # claimed but not delivered: give it back for the next session
             desfazer(*devolver)
+    try:  # the answer is out: now learn a little more of the history; any error is dropped
+        aprender_no_inicio(d, cli, os.environ, str(Path.home()), os.name == "nt")
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

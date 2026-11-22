@@ -12,7 +12,7 @@
   "handoff_how_codex": "Delegate the write to a subagent that inherits this context (spawn_agent with fork_context).",
   "handoff_injected": "[handoff] This session continues a previous one. Handoff ({file}):\n\n",
   "handoff_cut": "\n\n[handoff cut] Full text in file {file} (the main session does not read files: ask a subagent to read it).",
-  "stop_warning": "Context at {total}k tokens (+{extra}k above the start of this session): past the switch point ({limit}k). Type relay (or /relay on Claude Code). Then start a new session (Claude: /clear; Codex: /new): it starts with the handoff.",
+  "stop_warning": "Context at {total}k tokens (+{extra}k above the start of this session): past the switch point ({limit}k{origin}). Type relay (or /relay on Claude Code). Then start a new session (Claude: /clear; Codex: /new): it starts with the handoff.",
   "report_too_long": "Your report is over {max} characters. Send it again within {max}: what you did, the decision, the evidence, what is left. Put long detail in a file and give only its path.",
   "detect_failed": "sync_relay: lock off. Could not tell whether this session is interactive (the CLI did not expose the signal), so no tool is blocked. Set SYNC_RELAY_MODE=force to force the lock.",
   "handoff_dir_unusable": "sync_relay: could not create the handoff folder (the configured one and the default are both unusable), so the handoff was not requested. Set \"handoff_dir\" to a writable absolute path in the config file.",
@@ -27,5 +27,13 @@
   "sub_wait": "{n} background task(s) of this session are still running (Claude Code sends every Bash over about 180 s to the background). Do not return a partial result: wait for the end notice and only then send your final report.",
   "long_command": "- long command: Claude Code sends every Bash over ~180 s to the background; wait for the end notice and return the final result, never only a partial one.",
   "lock_hint": "sync_relay: lock ON. To turn it off for THIS session only, type `/relay off` (or just `relay off` without the mod, or in Codex); `relay remind` keeps only the reminder, `relay on` brings the lock back. The lock keeps the model on task; it is not a sandbox.",
-  "pattern_ignored": "sync_relay: pattern(s) ignored, the first word must be literal (no `*`, `?`, `[`): {pats}"
+  "pattern_ignored": "sync_relay: pattern(s) ignored, the first word must be literal (no `*`, `?`, `[`): {pats}",
+  "origin_learned": ", learned from {n} sessions",
+  "learn_done": "sync_relay: your switch point is {d}k above the start of a session, learned from {n} sessions. Measured: the first turns after a handoff cost {x}k extra input tokens ({nx} handoffs in the history; 0 handoffs means none to measure yet, so it is not counted).",
+  "learn_late": "sync_relay: in your history switching never paid off ({n} sessions), so the warning waits for the guard before auto-compaction.",
+  "learn_late_no_limit": "sync_relay: in your history switching never paid off ({n} sessions), and with no compaction limit known (Codex: model_auto_compact_token_limit in config.toml) there is no guard to wait for, so the default applies: threshold_tokens or 150k.",
+  "learn_busy": "sync_relay: another learner is running right now. Send relay learn again in a minute.",
+  "learn_cold": "sync_relay: not enough history yet (no growth level has 8 sessions). The switch point stays at 150k, or at your threshold_tokens.",
+  "learn_off": "sync_relay: \"adaptive\" is false in the config, so nothing was read or written.",
+  "learn_partial": "Still reading: {left} transcripts left. Send relay learn again."
 }

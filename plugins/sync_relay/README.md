@@ -24,6 +24,9 @@ Needs Python 3.9 or newer as `python3`. Codex runs the hooks only after you appr
 | `/relay button` | Shows or hides the button. Remembered between sessions. The status line stays. |
 | `/relay status` | Lock mode and its origin, auto, context, switch point and its origin, handoff folder. |
 | `/relay off`, `/relay remind`, `/relay on` | The lock for THIS session only, no restart. Without the mod, and on Codex, type the whole message `relay off`, `relay remind` or `relay on`. |
+| `/relay learn` | Reads your whole local history now and recalculates the switch point. Without the button, type `relay learn`. |
+
+The config key `adaptive` (default `true`) learns the switch point from your own history; `false` goes back to the fixed rule (`threshold_tokens` or 150,000).
 
 The mod uses the Claude Code mods API (early access, can change). With it active, set `"stop_warning": false` in the config so you do not get two warnings.
 

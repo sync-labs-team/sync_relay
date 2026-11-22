@@ -50,3 +50,7 @@ In a folder under your user profile ([configuration.md](configuration.md) has th
 ## How do I ask something or report a problem?
 
 Open an issue with the form that fits. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Does it read my conversations to learn the switch point?
+
+It reads your local transcripts, but only for numbers (token counts, message ids, timestamps, tool names) and keeps only numbers, in a folder next to the handoffs folder. It stores no text, path or project name. It keeps, per session, the start and end time in seconds, and a hash of the project folder name: SHA-256 of a random value generated once on your machine (the `salt` file beside `learned.json`, never sent anywhere) and the folder name, cut to 16 hexadecimal digits, only to group sessions of the same project. Without your salt nobody can check the hash against a list of folder names. Nothing leaves your machine. `"adaptive": false` turns it off; deleting the `stats` folder and `learned.json` makes it forget. Details: [how-it-works.md](how-it-works.md) and [configuration.md](configuration.md).
