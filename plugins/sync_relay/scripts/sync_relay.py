@@ -1598,7 +1598,10 @@ def processar(d, cli, env, home, nt):
     cfg = ler_config(env, home, nt)
     texto = " ".join(d["prompt"].lower().split()).lstrip("/") if evento == "UserPromptSubmit" and isinstance(d.get("prompt"), str) else ""
     if texto == "relay learn":  # learn the whole history now; the answer is the hook's, no model turn
-        return {"decision": "block", "reason": resumo_aprendizado(cfg, cli, env, home, nt, Textos(escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home))))}, None
+        t = Textos(escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home)))
+        r = resumo_aprendizado(cfg, cli, env, home, nt, t).replace("sync_relay: ", "sync_relay learn: ", 1)  # labeled as the command's answer, not as a notice
+        # only block+reason is documented to answer without a model turn; suppressOriginalPrompt drops the "Original prompt:" tail that reads as an error
+        return {"decision": "block", "reason": r, **({"suppressOriginalPrompt": True} if cli == "claude" else {})}, None
     pedido = texto in PALAVRAS_HANDOFF
     troca = texto[:6] == "relay " and texto[6:] in MODOS_SESSAO  # `relay off|remind|on`, the whole message
     # SessionStart creates too: it must resolve the folder exactly as the request did, or the handoff is never found

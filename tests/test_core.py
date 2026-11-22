@@ -22,6 +22,10 @@ RAIZ = Path(__file__).resolve().parent.parent
 PLUGIN = RAIZ / "plugins" / "sync_relay"
 SCRIPT = PLUGIN / "scripts" / "sync_relay.py"
 VET = json.loads((RAIZ / "tests" / "vectors" / "paths.json").read_text("utf-8"))
+def CMD_LEARN(t):  # the answer to `relay learn` is labeled as the command's own, not as the core's notice
+    return t.replace("sync_relay: ", "sync_relay learn: ", 1)
+
+
 CMD = ("import os,runpy;runpy.run_path(os.path.join(os.environ['CLAUDE_PLUGIN_ROOT'],'scripts',"
        "'sync_relay.py'),run_name='__main__')")
 CHAVES = ["reminder", "denied", "routing_header", "tier_lookup", "tier_judgment", "tier_build", "tier_hard",
@@ -2034,13 +2038,14 @@ class Comando(AprendeBase):
 
     def test_mensagem_relay_learn_responde_sem_ir_ao_modelo(self):
         r = rodar("claude", {**UPS, "prompt": "relay learn"}, CLI, {"adaptive": False})
-        self.assertEqual((r["decision"], r["reason"]), ("block", EN["learn_off"]))
+        self.assertEqual((r["decision"], r["reason"]), ("block", CMD_LEARN(EN["learn_off"])))
+        self.assertIs(r["suppressOriginalPrompt"], True)  # no "Original prompt: relay learn" tail: it must not read as an error
         self.assertFalse(BASE.exists())  # off: nothing read, nothing written
         for prompt in ("relay learn", "/relay learn", " Relay Learn "):
             r = rodar("claude", {**UPS, "prompt": prompt}, {**CLI, "CLAUDE_CONFIG_DIR": str(SB / "nada")})
-            self.assertEqual((r["decision"], r["reason"]), ("block", EN["learn_cold"]))
+            self.assertEqual((r["decision"], r["reason"]), ("block", CMD_LEARN(EN["learn_cold"])))
         r = rodar("claude", {**UPS, "prompt": "relay learn"}, {**CLI, "LANG": "pt_BR.UTF-8", "CLAUDE_CONFIG_DIR": str(SB / "nada")})
-        self.assertEqual(r["reason"], PT["learn_cold"])
+        self.assertEqual(r["reason"], CMD_LEARN(PT["learn_cold"]))
 
 
 class SegundoPlano(AprendeBase):  # the learner never holds the SessionStart: a detached child, one at a time, fail open

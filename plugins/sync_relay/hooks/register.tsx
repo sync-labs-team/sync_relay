@@ -430,20 +430,21 @@ export const MSG = {
     measuring: 'measuring',
     cmdDescription: 'Writes this session\'s handoff and opens a new one with it. "/relay auto" turns the automatic switch on or off; "/relay status" shows the state; "/relay learn" learns the switch point from your history; "/relay button" hides or shows the button; "/relay off", "/relay remind" and "/relay on" set the lock for this session only.',
     usage: 'Usage: /relay (switch now), /relay auto (turn the automatic switch on or off), /relay status (show the state), /relay learn (learn the switch point from your history), /relay button (hide or show the button) or /relay off | remind | on (the lock, this session only).',
-    status: 'Lock: {0} · auto: {1} · context: {2} · switch at {3} · handoffs: {4} · button: {5}',
-    modeOff: 'sync_relay: lock OFF for this session (no reminder either). /relay on brings it back.',
-    modeRemind: 'sync_relay: reminder only for this session (nothing is blocked). /relay on brings the lock back.',
-    modeOn: 'sync_relay: lock ON for this session.',
-    modeFailed: 'sync_relay: could not save the mode for this session; nothing changed.',
+    status: 'Lock: {0} · auto: {1} · context: {2} · {3} · handoffs: {4} · button: {5}',
+    modeOff: 'lock OFF for this session (no reminder either). /relay on brings it back.',
+    modeRemind: 'reminder only for this session (nothing is blocked). /relay on brings the lock back.',
+    modeOn: 'lock ON for this session.',
+    modeFailed: 'could not save the mode for this session; nothing changed.',
     originSession: 'this session',
     originEnv: 'SYNC_RELAY_MODE',
     originConfig: 'config file',
     originDefault: 'default',
-    aliasOld: 'sync_relay: {0} still works, but goes away in 0.4.0. Use the SYNC_RELAY_* name instead.',
+    aliasOld: '{0} still works, but goes away in 0.4.0. Use the SYNC_RELAY_* name instead.',
     buttonVisible: 'visible',
     buttonHiddenWord: 'hidden',
-    statusSwitch: '{0}k = floor {1}k + {2}k ({5}compaction at {3}k: {4})',
-    statusSwitchCapped: '{0}k = floor {1}k + {2}k ({5}80% of the way to compaction at {3}k: {4})',
+    statusSwitch: 'switch at {0}k = floor {1}k + {2}k ({5}compaction at {3}k: {4})',
+    statusSwitchCapped: 'switch at {0}k = floor {1}k + {2}k ({5}80% of the way to compaction at {3}k: {4})',
+    statusMeasuring: 'switch point: measuring (after the first reply)',
     origLearned: 'learned from {0} sessions',
     origLate: 'learned from {0} sessions: switching never paid off in your history, so only the guard before compaction applies',
     origLearning: '150k default, still learning: no growth level has 8 sessions yet',
@@ -509,20 +510,21 @@ export const MSG = {
     measuring: 'medindo',
     cmdDescription: 'Grava a passagem desta sessão e abre uma nova já com ela. "/relay auto" liga ou desliga a troca automática; "/relay status" mostra o estado; "/relay learn" aprende o ponto de troca do seu histórico; "/relay button" esconde ou mostra o botão; "/relay off", "/relay remind" e "/relay on" ajustam a trava só nesta sessão.',
     usage: 'Uso: /relay (troca agora), /relay auto (liga ou desliga a troca automática), /relay status (mostra o estado), /relay learn (aprende o ponto de troca do seu histórico), /relay button (esconde ou mostra o botão) ou /relay off | remind | on (a trava, só nesta sessão).',
-    status: 'Trava: {0} · auto: {1} · contexto: {2} · troca em {3} · passagens: {4} · botão: {5}',
-    modeOff: 'sync_relay: trava DESLIGADA nesta sessão (sem lembrete também). /relay on religa.',
-    modeRemind: 'sync_relay: só o lembrete nesta sessão (nada é bloqueado). /relay on traz a trava de volta.',
-    modeOn: 'sync_relay: trava LIGADA nesta sessão.',
-    modeFailed: 'sync_relay: não deu para gravar o modo desta sessão; nada mudou.',
+    status: 'Trava: {0} · auto: {1} · contexto: {2} · {3} · passagens: {4} · botão: {5}',
+    modeOff: 'trava DESLIGADA nesta sessão (sem lembrete também). /relay on religa.',
+    modeRemind: 'só o lembrete nesta sessão (nada é bloqueado). /relay on traz a trava de volta.',
+    modeOn: 'trava LIGADA nesta sessão.',
+    modeFailed: 'não deu para gravar o modo desta sessão; nada mudou.',
     originSession: 'nesta sessão',
     originEnv: 'SYNC_RELAY_MODE',
     originConfig: 'arquivo de configuração',
     originDefault: 'padrão',
-    aliasOld: 'sync_relay: {0} ainda vale, mas sai na 0.4.0. Use o nome SYNC_RELAY_*.',
+    aliasOld: '{0} ainda vale, mas sai na 0.4.0. Use o nome SYNC_RELAY_*.',
     buttonVisible: 'visível',
     buttonHiddenWord: 'oculto',
-    statusSwitch: '{0}k = piso {1}k + {2}k ({5}compactação em {3}k: {4})',
-    statusSwitchCapped: '{0}k = piso {1}k + {2}k ({5}80% do caminho até a compactação em {3}k: {4})',
+    statusSwitch: 'troca em {0}k = piso {1}k + {2}k ({5}compactação em {3}k: {4})',
+    statusSwitchCapped: 'troca em {0}k = piso {1}k + {2}k ({5}80% do caminho até a compactação em {3}k: {4})',
+    statusMeasuring: 'ponto de troca: medindo (depois da primeira resposta)',
     origLearned: 'aprendido de {0} sessões',
     origLate: 'aprendido de {0} sessões: trocar nunca compensou no seu histórico, então vale só o limite antes da compactação',
     origLearning: 'padrão de 150k, ainda aprendendo: nenhum nível de crescimento tem 8 sessões',
@@ -588,20 +590,21 @@ export const MSG = {
     measuring: 'midiendo',
     cmdDescription: 'Guarda el relevo de esta sesión y abre una nueva con él. "/relay auto" activa o desactiva el cambio automático; "/relay status" muestra el estado; "/relay button" oculta o muestra el botón.',
     usage: 'Uso: /relay (cambiar ahora), /relay auto (activa o desactiva el cambio automático), /relay status (muestra el estado), /relay learn (aprende el punto de cambio de tu historial) o /relay button (oculta o muestra el botón).',
-    status: 'Bloqueo: {0} · auto: {1} · contexto: {2} · cambio en {3} · relevos: {4} · botón: {5}',
-    modeOff: 'sync_relay: bloqueo DESACTIVADO en esta sesión (sin recordatorio tampoco). /relay on lo reactiva.',
-    modeRemind: 'sync_relay: solo el recordatorio en esta sesión (no se bloquea nada). /relay on devuelve el bloqueo.',
-    modeOn: 'sync_relay: bloqueo ACTIVADO en esta sesión.',
-    modeFailed: 'sync_relay: no se pudo guardar el modo de esta sesión; nada cambió.',
+    status: 'Bloqueo: {0} · auto: {1} · contexto: {2} · {3} · relevos: {4} · botón: {5}',
+    modeOff: 'bloqueo DESACTIVADO en esta sesión (sin recordatorio tampoco). /relay on lo reactiva.',
+    modeRemind: 'solo el recordatorio en esta sesión (no se bloquea nada). /relay on devuelve el bloqueo.',
+    modeOn: 'bloqueo ACTIVADO en esta sesión.',
+    modeFailed: 'no se pudo guardar el modo de esta sesión; nada cambió.',
     originSession: 'esta sesión',
     originEnv: 'SYNC_RELAY_MODE',
     originConfig: 'archivo de configuración',
     originDefault: 'por defecto',
-    aliasOld: 'sync_relay: {0} aún vale, pero se va en la 0.4.0. Usa el nombre SYNC_RELAY_*.',
+    aliasOld: '{0} aún vale, pero se va en la 0.4.0. Usa el nombre SYNC_RELAY_*.',
     buttonVisible: 'visible',
     buttonHiddenWord: 'oculto',
-    statusSwitch: '{0}k = base {1}k + {2}k ({5}compactación en {3}k: {4})',
-    statusSwitchCapped: '{0}k = base {1}k + {2}k ({5}80% del camino hasta la compactación en {3}k: {4})',
+    statusSwitch: 'cambio en {0}k = base {1}k + {2}k ({5}compactación en {3}k: {4})',
+    statusSwitchCapped: 'cambio en {0}k = base {1}k + {2}k ({5}80% del camino hasta la compactación en {3}k: {4})',
+    statusMeasuring: 'punto de cambio: midiendo (después de la primera respuesta)',
     origLearned: 'aprendido de {0} sesiones',
     origLate: 'aprendido de {0} sesiones: cambiar nunca valió la pena en tu historial, así que solo vale el límite antes de la compactación',
     origLearning: 'predeterminado de 150k, aún aprendiendo: ningún nivel de crecimiento tiene 8 sesiones',
@@ -667,6 +670,7 @@ async function arquivo($: Engine): Promise<string> {
 // Diagnostics for the real engine; never breaks the band: every failure is swallowed. One queue: no interleaved reads/writes.
 // The trace lines stay in Portuguese (internal diagnostics, not user-facing text).
 const RASTRO_LINHAS = 200
+const TOAST_ABERTA_MS = 10_000
 let fila: Promise<void> = Promise.resolve()
 function rastro($: Engine, msg: string | (() => Promise<string>)): void {
   const hora = new Date().toISOString()
@@ -865,7 +869,7 @@ async function textoStatus($: Engine): Promise<string> {
   const modo = daSessao ?? envValido ?? amb?.config.mode ?? 'enforce'
   const origemModo = tx(daSessao ? 'originSession' : envValido ? 'originEnv' : amb?.config.mode ? 'originConfig' : 'originDefault')
   const k = (v: number): number => Math.round(v / 1000)
-  let troca = tx('measuring')
+  let troca = tx('statusMeasuring')
   if (pi !== null) {
     const c = comp?.c ?? null
     const t = pontoDeTroca(pi, lim, c)
@@ -1343,7 +1347,8 @@ function recarregar($: Engine, antigo: string, tentativa = 0): void {
       await carregar($, 'clear-timer')
       if (toastAbertaPendente) {
         toastAbertaPendente = false
-        $.ui.toast(tx('opened'))
+        $.ui.toast(tx('opened'), { timeoutMs: TOAST_ABERTA_MS }) // the 4 s default vanished before it could be read (proof 22/11/2026)
+        rastro($, `toast sessao nova aberta (${TOAST_ABERTA_MS / 1000} s)`)
       }
     } catch {
       // carregar nao lanca; o catch cobre o resto (rejeicao nao tratada derrubaria o timer)

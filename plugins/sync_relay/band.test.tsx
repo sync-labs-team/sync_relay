@@ -1487,6 +1487,7 @@ type Ctx = {
   relogio: ReturnType<typeof mock.clock>
   enviados: string[]
   toasts: string[]
+toastMs: (number | undefined)[]
   limpos: number
   tokens: { v: number }
   agentes: { v: unknown[] }
@@ -1546,6 +1547,7 @@ async function auto(
     relogio,
     enviados: [],
     toasts: [],
+toastMs: [],
     limpos: 0,
     tokens: { v: o.piso ?? 30_000 },
     agentes: { v: [] },
@@ -1592,6 +1594,7 @@ async function auto(
   on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
   on('ui.toast', (_: any, e: any) => {
     c.toasts.push(e.text)
+    c.toastMs.push(e.timeoutMs)
     return { value: undefined }
   })
   on('session.info', () => ({ value: c.info.v }))
@@ -2118,6 +2121,8 @@ test('session.end clear com passagem gravada: o band avisa, mas NAO poe a passag
   expect(c.toasts).not.toContain('Passagem gravada; sessão nova aberta.')
   await c.relogio.advance(1_000)
   expect(c.toasts).toContain('Passagem gravada; sessão nova aberta.')
+  expect(c.toastMs[c.toasts.indexOf('Passagem gravada; sessão nova aberta.')]).toBe(10_000) // 4 s default sumia antes de dar para ler
+  expect(rastros(c).map(([, v]) => v).join('')).toMatch(/toast sessao nova aberta \(10 s\)/)
   await pessoa($, 'continue')
   await pessoa($, 'e agora')
   expect(semContexto(c)).toBe(true)
@@ -2578,7 +2583,7 @@ test('/relay status: sem piso ainda diz medindo; o limiar do env aparece como D'
   const c = await sobre($, on, { SYNC_RELAY_THRESHOLD: '5k' })
   await clearReal($, c)
   await c.relogio.advance(1_000)
-  expect(await statusCmd($)).toMatch(/contexto: medindo · troca em medindo/)
+  expect(await statusCmd($)).toMatch(/contexto: medindo · ponto de troca: medindo \(depois da primeira resposta\) · passagens/)
   c.tokens.v = 30_000
   await turno($, { turnId: 'n1' })
   expect(await statusCmd($)).toMatch(/troca em 35k = piso 30k \+ 5k \(SYNC_RELAY_THRESHOLD; compactação em 967k/)
@@ -3834,11 +3839,11 @@ const cmdRelay = async ($: any, args: string) => ((await $.command.run({ command
 
 test('/relay off | remind | on grava _modo-p<PID>.txt na pasta de estado e confirma', async ($, on) => {
   const c = await auto($, on, { ligado: false })
-  expect(await cmdRelay($, 'off')).toBe('sync_relay: trava DESLIGADA nesta sessão (sem lembrete também). /relay on religa.')
+  expect(await cmdRelay($, 'off')).toBe('trava DESLIGADA nesta sessão (sem lembrete também). /relay on religa.')
   expect(c.escritas.get(`${PASTA}/_modo-p100.txt`)).toBe('off')
-  expect(await cmdRelay($, 'remind')).toBe('sync_relay: só o lembrete nesta sessão (nada é bloqueado). /relay on traz a trava de volta.')
+  expect(await cmdRelay($, 'remind')).toBe('só o lembrete nesta sessão (nada é bloqueado). /relay on traz a trava de volta.')
   expect(c.escritas.get(`${PASTA}/_modo-p100.txt`)).toBe('remind')
-  expect(await cmdRelay($, 'ON')).toBe('sync_relay: trava LIGADA nesta sessão.')
+  expect(await cmdRelay($, 'ON')).toBe('trava LIGADA nesta sessão.')
   expect(c.escritas.get(`${PASTA}/_modo-p100.txt`)).toBe('enforce')
 })
 
@@ -3852,7 +3857,7 @@ test('/relay off sem CLAUDE_PID usa o id da sessao (letras e digitos, 24)', asyn
 test('/relay off sem pasta de estado gravavel: avisa que nada mudou', async ($, on) => {
   const c = await auto($, on, { ligado: false })
   c.escritaFalha.v = true
-  expect(await cmdRelay($, 'off')).toBe('sync_relay: não deu para gravar o modo desta sessão; nada mudou.')
+  expect(await cmdRelay($, 'off')).toBe('não deu para gravar o modo desta sessão; nada mudou.')
 })
 
 test('/relay status mostra a origem do modo: padrao, env, alias antigo e sessao', async ($, on) => {
@@ -3876,7 +3881,7 @@ test('alias antigo SYNCLABS_RELAY_MODE vale quando o novo nao existe', async ($,
 
 test('alias antigo SYNCLABS_RELAY_AUTO: vale e avisa uma vez que sai na 0.4.0', async ($, on) => {
   const c = await auto($, on, { penv: { SYNCLABS_RELAY_AUTO: '1' } })
-  expect(c.toasts.filter(t => t.includes('SYNCLABS_RELAY_AUTO'))).toEqual(['sync_relay: SYNCLABS_RELAY_AUTO ainda vale, mas sai na 0.4.0. Use o nome SYNC_RELAY_*.'])
+  expect(c.toasts.filter(t => t.includes('SYNCLABS_RELAY_AUTO'))).toEqual(['SYNCLABS_RELAY_AUTO ainda vale, mas sai na 0.4.0. Use o nome SYNC_RELAY_*.'])
   expect(await statusCmd($)).toMatch(/auto: ligado/)
 })
 
