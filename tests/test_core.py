@@ -983,12 +983,46 @@ class Passagem(Limpo):
                             self.assertEqual(used.read_text("utf-8"), body)
                             used.unlink()
                             menu = messages["decision_menu_codex"] if cli == "codex" else messages["decision_menu"].format(tool=tool)
-                            self.assertIn(menu, c, "SessionStart lost the decision instruction")
-                            if glyph == "x":
-                                self.assertTrue(c.endswith(body), "Handoff should fit without clipping")
+                            full = messages["handoff_injected"].format(file=used) + body
+                            ref = messages["handoff_cut"].format(file=used).lstrip("\n")
+                            block = full if len(full.encode("utf-16-le")) // 2 <= 9000 else ref
+                            if len((menu + "\n\n" + block).encode("utf-16-le")) // 2 <= 9000:
+                                self.assertIn(menu, c, "SessionStart lost the decision instruction")
                             else:
-                                self.assertIn(messages["handoff_cut"].format(file=used).strip(), c)
+                                self.assertNotIn(menu, c, "Handoff must take priority over the menu")
+                            if block == full:
+                                self.assertTrue(c.endswith(body), "Handoff should fit without clipping")
+                                self.assertIn("(" + str(used) + ")", c)
+                            else:
+                                self.assertIn(ref, c)
                                 self.assertGreater(len(c), 4000)
+
+    def test_menu_codex_es_com_passagem_de_8000(self):
+        from unittest import mock
+        body = "x" * 8000
+        root = os.path.abspath(os.sep)
+        suffix = ".usada.md"
+        env = {**SBENV, "SYNC_RELAY_LANG": "es"}
+        start = {**SS, "transcript_path": rollout(str(SB), "codex-tui")}
+        menu = ES["decision_menu_codex"]
+        fixed = menu + "\n\n" + ES["handoff_injected"].format(file="") + body
+        boundary = 9000 - len(fixed.encode("utf-16-le")) // 2
+        for size, menu_present in ((171, True), (boundary, True), (boundary + 1, False)):
+            with self.subTest(size=size):
+                path = root + "x" * (size - len(root) - len(suffix)) + suffix
+                self.assertEqual(len(path.encode("utf-16-le")) // 2, size)
+                with mock.patch.object(relay, "handoff_pendente", return_value=(body, path, "pending.md", None)):
+                    output, _ = relay.processar(start, "codex", env, str(SB), os.name == "nt")
+                c = ctx(output)
+                self.assertLessEqual(len(c.encode("utf-16-le")) // 2, 9000)
+                self.assertIn("(" + path + ")", c)
+                self.assertTrue(c.endswith(body))
+                if menu_present:
+                    self.assertIn(menu, c, "SessionStart lost the decision instruction")
+                else:
+                    self.assertNotIn(menu, c, "Handoff must take priority over the menu")
+                if size == boundary:
+                    self.assertEqual(len(c.encode("utf-16-le")) // 2, 9000)
 
     def test_passagem_com_caminho_longo(self):
         from unittest import mock
