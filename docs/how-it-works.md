@@ -104,7 +104,7 @@ Hook cost, measured: 50 `PreToolUse` calls through Git Bash on Windows, with `py
 
 ## Known limits
 
-- Codex support is untested: the plugin installs and its hook was checked without a model, but the lock, the warning and the handoff have not been seen working in a real Codex session. Codex runs plugin hooks only after you approve them in `/hooks`; unapproved hooks fail silently.
+- Local Codex installation and hook replay were verified on Windows in earlier 0.3.0 candidates. Earlier live QA showed the handoff summary in the first turn; display before the first prompt has not been verified. Full validation of this candidate in a live TUI session is pending. Codex runs plugin hooks only after you approve them in `/hooks`; unapproved hooks fail silently.
 - The lock depends on signals the CLIs do not document (`CLAUDE_CODE_ENTRYPOINT`, `agent_id`, the Codex `originator` and `source`). A CLI update can change them. If the plugin cannot read the signal, the lock is off for that session; if `agent_id` disappears, subagents would be denied: set `SYNC_RELAY_MODE=off` until the plugin is updated.
 - Claude Code handoffs in a directory can be read by Codex for 30 minutes.
 - The background-task hold cannot tell whose task it is: `background_tasks` is scoped to the whole session, so a shell the main session started also holds a finishing subagent, at most twice. Whether the subagent then really waits for the notice and resumes was not measured in an interactive session.
@@ -114,4 +114,4 @@ Hook cost, measured: 50 `PreToolUse` calls through Git Bash on Windows, with `py
 - `SubagentStop` can hold a subagent for a task of the main session, at most twice. Accepted.
 - A `handoff_dir` that passes the rule but cannot be used (a link or a junction) is not noticed by the mod: the script falls back to the default folder and the two look at different folders. Use a plain folder of your own.
 - The mod uses the Claude Code mods API, which is in early access and can change. It sees agents only, not background shell commands; the handoff file carries those.
-- Only Windows was tested.
+- Python and mod suites passed on Windows and Ubuntu 24.04.5 LTS under WSL2 on the earlier commit `81a6ef3`. This candidate still needs qualification; native Linux outside WSL2 and macOS have not been verified.

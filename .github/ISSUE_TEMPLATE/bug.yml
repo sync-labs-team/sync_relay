@@ -20,7 +20,7 @@ body:
     id: os
     attributes:
       label: Operating system
-      description: For example "Windows 11". Only Windows was tested.
+      description: For example "Windows 11" or "Ubuntu 24.04 (WSL2)". Include whether Linux runs under WSL2. Earlier candidates were tested on Windows and WSL2; native Linux outside WSL2 and macOS have not been verified.
     validations:
       required: true
   - type: textarea

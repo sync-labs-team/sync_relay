@@ -12,7 +12,7 @@ If there is no `python3` at all, the hooks fail on every event with a non-blocki
 
 ## Does it work on Codex?
 
-Local installation and direct hook tests passed on Codex 0.171.0 on Windows. The lock, context warning and handoff still need testing in a live session. Open `/hooks` in the TUI to review and approve the plugin hooks. Codex skips them until you approve them.
+Local installation and hook replay were verified on Codex 0.172.0 on Windows in earlier 0.3.0 candidates. Earlier live QA showed the handoff summary in the first turn; display before the first prompt has not been verified. Full validation of this candidate in a live TUI session is pending. Open `/hooks` in the TUI to review and approve the plugin hooks. Codex skips them until you approve them.
 
 ## Can I install `sync_relay` from a local checkout?
 

@@ -16,7 +16,7 @@ Search the existing issues first. If one covers it, add what is new as a comment
 
 - Plugin version (`claude plugin list` or `codex plugin list`, the name is `sync_relay`) and whether you use Claude Code or Codex.
 - CLI and its version (`claude --version`, `codex --version`).
-- Operating system. Only Windows has been tested, so reports from macOS and Linux are welcome.
+- Operating system, including whether Linux runs under WSL2. Reports from all platforms are welcome; native Linux outside WSL2 and macOS have not been verified.
 - The steps, as short as you can make them, what you expected and what happened, with the exact output.
 - `/relay status` output when the problem is about the switch point or the lock.
 - Nothing private: no tokens, secrets, client or project names, machine paths with your user name, or handoff text. Use placeholders such as `alice` and `example.com`.

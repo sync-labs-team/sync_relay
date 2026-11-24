@@ -1,6 +1,6 @@
 # sync_relay
 
-One plugin for Claude Code and Codex: keeps the main session delegating, hands a session over to a fresh one, and warns at the switch point. On Claude Code it also adds the `/relay` command, a fixed button `sync_relay auto: on/off` (pt-BR: `ligado/desligado`) and a status line (`sync_relay: auto off · 45k of 150k`). Codex ignores that part (the mod).
+One plugin for Claude Code and Codex: keeps the main session delegating, hands a session over to a fresh one, and warns at the switch point. On Claude Code it also adds the `/relay` command, a fixed button `sync_relay auto: on` or `sync_relay auto: off` (pt-BR: `ligado/desligado`; es: `activado/desactivado`) and a status line (`sync_relay: auto off · 45k of 150k`). Codex ignores that part (the mod).
 
 Run the install commands from the repository root.
 
@@ -11,7 +11,7 @@ claude plugin marketplace add ./
 claude plugin install sync_relay@sync_relay
 ```
 
-Codex (not tested in a real session):
+Codex (full live TUI validation of this candidate is pending):
 
 ```sh
 codex plugin marketplace add .

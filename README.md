@@ -2,7 +2,7 @@
 
 English | [Português](README.pt-BR.md) | [Español](README.es.md)
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (untested)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(untested)-lightgrey)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (validation pending)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(validation%20pending)-lightgrey)
 
 Keeps your main coding session on orchestration, sends the work to subagents, and moves a long session to a fresh one with a handoff file before the context gets expensive.
 
@@ -19,7 +19,7 @@ claude plugin marketplace add ./
 claude plugin install sync_relay@sync_relay
 ```
 
-Codex (not tested in a real session, see [Supported CLIs](#supported-clis)):
+Codex (full live TUI validation of this candidate is pending, see [Supported CLIs](#supported-clis)):
 
 ```sh
 codex plugin marketplace add .
@@ -52,7 +52,7 @@ On Claude Code, `/relay` does steps 2 and 3 for you, and `/relay auto` does them
 |---|---|
 | `/relay` | Writes the handoff and opens the new session now (Claude Code). |
 | `/relay auto` | Turns the automatic switch on or off. Remembered between sessions. |
-| `/relay button` | Shows or hides the fixed button `sync_relay auto: on/off` (pt-BR: `ligado/desligado`; es: `activado/desactivado`). Remembered between sessions. The status line stays. |
+| `/relay button` | Shows or hides the fixed button `sync_relay auto: on` or `sync_relay auto: off` (pt-BR: `ligado/desligado`; es: `activado/desactivado`). Remembered between sessions. The status line stays. |
 | `/relay status` | Lock mode and where it comes from (this session, `SYNC_RELAY_MODE`, config file, default), auto, current context, switch point and where it comes from, handoff folder. |
 | `/relay learn` | Reads your history now and learns the switch point (the same as sending the message `relay learn`, which also works on Codex). |
 | `/relay off` | Lock and reminders off for THIS session only. No restart. |
@@ -67,9 +67,12 @@ Any other argument prints the usage. The status line next to your own reads like
 
 | CLI | Status |
 |---|---|
-| Claude Code 2.1.323 or newer | Local installation and mod tests verified on Windows with 2.1.330. |
-| Codex CLI 0.171.0 | Local installation and direct hook tests verified on Windows. Tests in a live Codex session are pending. |
-| macOS and Linux | Not tested. |
+| Claude Code 2.1.323 or newer | Local installation and mod tests verified on Windows in earlier 0.3.0 candidates. |
+| Codex CLI 0.172.0 | Local installation and hook replay verified on Windows in earlier 0.3.0 candidates. Full validation of this candidate in a live TUI session is pending. |
+| Linux (Ubuntu 24.04.5 LTS under WSL2) | Python and mod suites passed on the earlier commit `81a6ef3`; this candidate still needs qualification. |
+| Native Linux outside WSL2 and macOS | Not verified. |
+
+In earlier live Codex QA, the recovered handoff summary appeared in the first turn. Display before the first prompt has not been verified.
 
 ## Configuration
 

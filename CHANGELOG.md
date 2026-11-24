@@ -25,7 +25,9 @@ Language follows the CLI, Spanish, and an intro that teaches
 - Spanish (`es`) in the core messages (`messages/es.json`) and in the mod (the word for a handoff is `relevo`); the system locale `es*` or `Spanish_*` now picks it too.
 - The first-install intro of the mod is four short lines: `The main session only delegates to subagents.`, then `/relay`, `/relay auto` and `/relay status` in one sentence each (English, Portuguese and Spanish). It still shows once, with `Got it` / `Entendi` / `Entendido` and the auto switch button (`Turn auto on` or `Turn auto off`).
 
-Windows verification: 197 Python tests passed and one was skipped. All 219 mod tests passed.
+On the earlier commit `81a6ef3`, Windows and Ubuntu 24.04.5 LTS (WSL2) each recorded 215 Python tests passed, one skipped, and 221 mod tests passed. Full Windows and WSL2 suite counts are not established for the subsequent commit `8fba0d8`, which still needs release qualification. Native Linux outside WSL2 and macOS have not been verified.
+
+The handoff prompt asks for relevant non-secret technical IDs in the detail, outside the visible summary. Earlier live Codex QA showed the summary in the first turn; its display before the first prompt remains unverified.
 
 ### Shared catalog release order
 

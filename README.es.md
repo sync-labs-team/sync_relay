@@ -2,7 +2,7 @@
 
 [English](README.md) | [Português](README.pt-BR.md) | Español
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (untested)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(sin%20probar)-lightgrey)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (validación pendiente)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(validaci%C3%B3n%20pendiente)-lightgrey)
 
 Mantiene la sesión principal solo en la orquestación, envía el trabajo a subagentes y pasa una sesión larga a una nueva, con un archivo de relevo, antes de que el contexto salga caro.
 
@@ -19,7 +19,7 @@ claude plugin marketplace add ./
 claude plugin install sync_relay@sync_relay
 ```
 
-Codex (sin probar en una sesión real, ver [CLI compatibles](#cli-compatibles)):
+Codex (falta validar este candidato por completo en una sesión real del TUI, ver [CLI compatibles](#cli-compatibles)):
 
 ```sh
 codex plugin marketplace add .
@@ -52,7 +52,7 @@ En Claude Code, `/relay` hace los pasos 2 y 3 por ti, y `/relay auto` los hace s
 |---|---|
 | `/relay` | Guarda el relevo y abre la sesión nueva ahora (Claude Code). |
 | `/relay auto` | Activa o desactiva el cambio automático. Se recuerda entre sesiones. |
-| `/relay button` | Muestra u oculta el botón fijo `sync_relay auto: on/off` (en español dice `activado/desactivado`; en pt-BR, `ligado/desligado`). Se recuerda entre sesiones. La línea de estado se queda. |
+| `/relay button` | Muestra u oculta el botón fijo `sync_relay auto: activado` o `sync_relay auto: desactivado` (en: `on/off`; pt-BR: `ligado/desligado`). Se recuerda entre sesiones. La línea de estado se queda. |
 | `/relay status` | Modo del bloqueo y de dónde viene (esta sesión, `SYNC_RELAY_MODE`, archivo de configuración, valor por defecto), auto, contexto actual, punto de cambio y su origen, carpeta de relevos. |
 | `/relay learn` | Lee tu historial ahora y aprende el punto de cambio (igual que enviar el mensaje `relay learn`, que también vale en Codex). |
 | `/relay off` | Bloqueo y recordatorios desactivados SOLO en esta sesión. Sin reiniciar. |
@@ -61,15 +61,18 @@ En Claude Code, `/relay` hace los pasos 2 y 3 por ti, y `/relay auto` los hace s
 | `relay` | El mensaje completo. Igual que `/relay`, y es la forma de hacerlo en Codex (luego `/new`) o en Claude Code sin el mod. |
 | `relay off`, `relay remind`, `relay on` | El mensaje completo (mayúsculas no importan, vale un `/` al inicio). Igual que los tres comandos de arriba; es la forma sin el mod y en Codex. Viene de tu mensaje, nunca de una llamada a herramienta; un prompt programado (`/loop`) no se distingue de uno que escribes tú. |
 
-Cualquier otro argumento muestra el uso. La línea de estado, junto a la tuya, se ve así: `sync_relay: auto off · 45k of 150k` (o `measuring`, `switching…`).
+Cualquier otro argumento muestra el uso. La línea de estado, junto a la tuya, se ve así: `sync_relay: auto desactivado · 45k de 150k` (o `midiendo`, `cambiando…`).
 
 ## CLI compatibles
 
 | CLI | Estado |
 |---|---|
-| Claude Code 2.1.323 o superior | Instalación local y pruebas del mod verificadas en Windows con la versión 2.1.330. |
-| Codex CLI 0.171.0 | Instalación local y pruebas directas del hook verificadas en Windows. Queda pendiente la prueba en una sesión real de Codex. |
-| macOS y Linux | Sin probar. |
+| Claude Code 2.1.323 o superior | Instalación local y pruebas del mod verificadas en Windows en candidatos anteriores de la 0.3.0. |
+| Codex CLI 0.172.0 | Instalación local y replay de los hooks verificados en Windows en candidatos anteriores de la 0.3.0. Falta validar este candidato por completo en una sesión real del TUI. |
+| Linux (Ubuntu 24.04.5 LTS en WSL2) | Las suites de Python y del mod pasaron en el commit anterior `81a6ef3`; este candidato aún requiere validación. |
+| Linux nativo fuera de WSL2 y macOS | Sin verificar. |
+
+En pruebas anteriores en vivo de Codex, el resumen del relevo recuperado apareció en el primer turno. No se ha verificado que aparezca antes del primer prompt.
 
 ## Configuración
 
@@ -108,6 +111,11 @@ flowchart LR
 5. El cambio espera a los subagentes que aún no han informado.
 
 Reglas, privacidad y mediciones: [docs/how-it-works.md](docs/how-it-works.md) (en inglés).
+
+## Proyectos relacionados
+
+- [Workflow Orchestration](https://github.com/barkain/claude-code-workflow-orchestration) divide el trabajo en tareas y las delega a agentes especializados. [claude-ctrl](https://github.com/juanandresgs/claude-ctrl) es un proyecto archivado de políticas de flujo de trabajo para Claude Code.
+- [auto-handoff](https://github.com/obie/auto-handoff) guarda un relevo cuando una sesión queda inactiva. [Pass the Baton](https://github.com/not-modest/passthebaton) escribe y prueba documentos de relevo. sync_relay combina el bloqueo de delegación con un punto de cambio aprendido del historial local. Las mediciones enlazadas corresponden a sync_relay.
 
 ## Contribuir
 

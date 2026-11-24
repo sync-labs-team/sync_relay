@@ -2,7 +2,7 @@
 
 [English](README.md) | Português | [Español](README.es.md)
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (untested)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(n%C3%A3o%20testado)-lightgrey)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (validação pendente)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(valida%C3%A7%C3%A3o%20pendente)-lightgrey)
 
 Mantém a sessão principal só na orquestração, manda o trabalho para subagentes e passa uma sessão longa para uma nova, com um arquivo de passagem, antes de o contexto ficar caro.
 
@@ -19,7 +19,7 @@ claude plugin marketplace add ./
 claude plugin install sync_relay@sync_relay
 ```
 
-Codex (não testado numa sessão real, veja [CLIs suportadas](#clis-suportadas)):
+Codex (falta validar este candidato por completo no TUI ao vivo, veja [CLIs suportadas](#clis-suportadas)):
 
 ```sh
 codex plugin marketplace add .
@@ -52,7 +52,7 @@ No Claude Code, `/relay` faz os passos 2 e 3 por você, e `/relay auto` faz sozi
 |---|---|
 | `/relay` | Grava a passagem e abre a sessão nova agora (Claude Code). |
 | `/relay auto` | Liga ou desliga a troca automática. Lembra entre sessões. |
-| `/relay button` | Mostra ou esconde o botão fixo `sync_relay auto: ligado/desligado` (en: `on/off`; es: `activado/desactivado`). Lembra entre sessões. A linha de estado fica. |
+| `/relay button` | Mostra ou esconde o botão fixo `sync_relay auto: ligado` ou `sync_relay auto: desligado` (en: `on/off`; es: `activado/desactivado`). Lembra entre sessões. A linha de estado fica. |
 | `/relay status` | Modo da trava e de onde vem (esta sessão, `SYNC_RELAY_MODE`, arquivo de configuração, padrão), auto, contexto atual, ponto de troca e a origem dele, pasta das passagens. |
 | `/relay learn` | Lê seu histórico agora e aprende o ponto de troca (o mesmo que mandar a mensagem `relay learn`, que também vale no Codex). |
 | `/relay off` | Trava e lembretes desligados SÓ nesta sessão. Sem reiniciar. |
@@ -67,9 +67,12 @@ Qualquer outro argumento mostra o uso. A linha de estado, ao lado da sua, fica a
 
 | CLI | Situação |
 |---|---|
-| Claude Code 2.1.323 ou mais novo | Instalação local e testes do mod conferidos no Windows com a versão 2.1.330. |
-| Codex CLI 0.171.0 | Instalação local e testes diretos do gancho conferidos no Windows. Falta testar em uma sessão real do Codex. |
-| macOS e Linux | Não testados. |
+| Claude Code 2.1.323 ou mais novo | Instalação local e testes do mod conferidos no Windows em candidatos anteriores da 0.3.0. |
+| Codex CLI 0.172.0 | Instalação local e replay dos ganchos conferidos no Windows em candidatos anteriores da 0.3.0. Falta validar este candidato por completo numa sessão real do TUI. |
+| Linux (Ubuntu 24.04.5 LTS no WSL2) | As suítes Python e do mod passaram no commit anterior `81a6ef3`; este candidato ainda precisa de qualificação. |
+| Linux nativo fora do WSL2 e macOS | Não verificados. |
+
+Em QA anterior ao vivo do Codex, o resumo da passagem recuperada apareceu no primeiro turno. A exibição anterior ao primeiro prompt não foi verificada.
 
 ## Configuração
 
