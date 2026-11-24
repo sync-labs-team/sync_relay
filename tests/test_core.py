@@ -5,6 +5,7 @@ Hooks run as subprocesses with the same command shape as hooks/*.json, in a sand
 (HOME, LOCALAPPDATA, XDG_*, config, handoff_dir) points into a temp dir, never into the real user folders.
 """
 import importlib.util
+from itertools import accumulate
 import json
 import ntpath
 import os
@@ -28,8 +29,9 @@ def CMD_LEARN(t):  # the answer to `relay learn` is labeled as the command's own
 
 CMD = ("import os,runpy;runpy.run_path(os.path.join(os.environ['CLAUDE_PLUGIN_ROOT'],'scripts',"
        "'sync_relay.py'),run_name='__main__')")
-CHAVES = ["reminder", "denied", "routing_header", "tier_lookup", "tier_judgment", "tier_build", "tier_hard",
-          "tier_plan", "handoff_request", "handoff_injected", "stop_warning", "report_too_long", "detect_failed",
+CHAVES = ["reminder", "denied", "routing_header", "decision_menu", "decision_menu_codex", "tier_lookup", "tier_judgment", "tier_build", "tier_hard",
+          "tier_plan", "handoff_request", "handoff_injected", "handoff_summary_request", "handoff_summary_title",
+          "handoff_summary_fallback", "stop_warning", "report_too_long", "detect_failed",
           "handoff_dir_unusable", "routing_cut", "mode_off", "mode_remind", "mode_on", "repo_released", "alias_warn", "sub_wait", "long_command", "mode_ack", "mode_failed", "lock_hint", "pattern_ignored",
           "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
 
@@ -222,6 +224,8 @@ class PastaPrivada(Limpo):  # item 2: the folder is 0700 whatever created it (th
         self.assertEqual(chamadas, [])
         self.assertFalse(relay.dono_e_modo(St(st_uid=0, st_mode=0o40700), 7, chamadas.append, False))  # still unsafe
         HD.mkdir(parents=True)
+        if os.name != "nt":
+            HD.chmod(0o755)
         antes = relay._CONFIG_DIR
         try:
             with mock.patch.object(relay.os, "geteuid", lambda: os.lstat(HD).st_uid, create=True),                     mock.patch.object(relay.os, "chmod") as ch:
@@ -229,8 +233,6 @@ class PastaPrivada(Limpo):  # item 2: the folder is 0700 whatever created it (th
                 self.assertEqual(relay.pasta_segura(str(HD), False), str(HD))
                 ch.assert_not_called()
                 relay._CONFIG_DIR = str(HD) + "-other"  # HD is now the default folder
-                if os.name != "nt":
-                    os.chmod(HD, 0o755)
                 relay.pasta_segura(str(HD), False)
                 if os.name != "nt":
                     ch.assert_called_once_with(str(HD), 0o700)
@@ -240,13 +242,13 @@ class PastaPrivada(Limpo):  # item 2: the folder is 0700 whatever created it (th
     def test_pasta_existente_larga_vira_0700(self):
         if os.name == "nt":
             self.skipTest("POSIX modes")
-        HD.mkdir(parents=True)
-        os.chmod(HD, 0o755)
-        self.assertEqual(relay.pasta_segura(str(HD), False), str(HD))
-        self.assertEqual(os.stat(HD).st_mode & 0o777, 0o700)
-        os.chmod(HD, 0o775)
-        rodar("claude", {**SS, "source": "resume"}, CLI)  # SessionStart uses the folder
-        self.assertEqual(os.stat(HD).st_mode & 0o777, 0o700)
+        PADRAO.mkdir(parents=True, exist_ok=True)
+        PADRAO.chmod(0o755)
+        self.assertEqual(relay.pasta_segura(str(PADRAO), False), str(PADRAO))
+        self.assertEqual(PADRAO.stat().st_mode & 0o777, 0o700)
+        PADRAO.chmod(0o775)
+        rodar("claude", {**SS, "source": "resume"}, CLI, cfg={"handoff_dir": ""})
+        self.assertEqual(PADRAO.stat().st_mode & 0o777, 0o700)
 
 
 class GanchosDoCodex(Limpo):  # item 7: T6 measured only PLUGIN_ROOT and PLUGIN_DATA in a Codex 0.170 plugin hook
@@ -257,9 +259,10 @@ class GanchosDoCodex(Limpo):  # item 7: T6 measured only PLUGIN_ROOT and PLUGIN_
     def roda(self, codigo, cli, var):
         e = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_", "PLUGIN_", "SYNC_RELAY_"))}
         e.update(SBENV)
+        e.update(CLI)
         e[var] = str(PLUGIN)
         cf = SB / "config.json"
-        cf.write_text(json.dumps(BASE_CFG), "utf-8")
+        cf.write_text(json.dumps({**BASE_CFG, "lang": "en"}), "utf-8")
         e["SYNC_RELAY_CONFIG"] = str(cf)
         with tempfile.TemporaryDirectory() as t:
             ent = {**SS, "transcript_path": rollout(t, "codex-tui")}
@@ -280,6 +283,29 @@ class GanchosDoCodex(Limpo):  # item 7: T6 measured only PLUGIN_ROOT and PLUGIN_
         for ev, (codigo, cli) in self.comando("claude.json").items():
             self.assertEqual(cli, "claude")
             self.assertIn("CLAUDE_PLUGIN_ROOT", codigo)
+
+    def test_session_start_delivers_native_decision_guidance(self):
+        for host, root, tool in (("claude", "CLAUDE_PLUGIN_ROOT", "AskUserQuestion"),
+                                 ("codex", "PLUGIN_ROOT", "request_user_input")):
+            with self.subTest(host=host):
+                manifest = json.loads((PLUGIN / f".{host}-plugin" / "plugin.json").read_text("utf-8"))
+                code, cli = self.comando(Path(manifest["hooks"]).name)["SessionStart"]
+                rc, out = self.roda(code, cli, root)
+                self.assertEqual(rc, 0)
+                context = ctx(json.loads(out))
+                self.assertIn(f"call {tool}", context)
+                self.assertIn("material decision", context)
+                self.assertIn("ask in chat", context)
+                self.assertIn("never answer for the user or infer approval", context)
+                if host == "codex":
+                    self.assertIn("only the user can make", context)
+                    self.assertIn("Wait for the choice before dependent work", context)
+                    self.assertIn("Default", context)
+                    self.assertIn("use a plain-text question when an explicit answer is required", context)
+                    self.assertIn("if there is no genuine recommendation, leave all labels neutral", context)
+                    self.assertIn("do not switch to chat solely for that reason", context)
+                else:
+                    self.assertNotIn("leave all labels neutral", context)
 
 
 class Trava(Limpo):  # scenarios 1-3
@@ -333,6 +359,28 @@ class Trava(Limpo):  # scenarios 1-3
             cp = {**PRE, "tool_name": "Bash"}
             self.assertTrue(negou(rodar("codex", {**cp, "transcript_path": tui})))
             self.assertTrue(negou(rodar("codex", {**cp, "transcript_path": desk})))
+            for transcript in (tui, desk):
+                for menu in ("request_user_input", "request_user_input_async"):
+                    with self.subTest(transcript=transcript, tool=menu):
+                        self.assertIsNone(rodar("codex", {**cp, "transcript_path": transcript, "tool_name": menu}))
+                for tool in ("request_user_input_async_extra", "update_goal"):
+                    self.assertTrue(negou(rodar("codex", {**cp, "transcript_path": transcript, "tool_name": tool})), tool)
+                goal = {**cp, "transcript_path": transcript, "tool_name": "update_goal"}
+                self.assertIsNone(rodar("codex", {**goal, "tool_input": {"status": "blocked"}}))
+                for payload in (None, '{"status":"blocked"}', {"status": "complete"}, {"status": "paused"},
+                                {"status": "blocked", "goal_id": "other"}):
+                    with self.subTest(transcript=transcript, payload=payload):
+                        self.assertTrue(negou(rodar("codex", {**goal, "tool_input": payload})))
+                for tool in ("update_goal_extra", "mcp__example__update_goal", "Bash"):
+                    self.assertTrue(negou(rodar("codex", {**goal, "tool_name": tool, "tool_input": {"status": "blocked"}})), tool)
+                for tool in ("multi_agent_v1wait_agent", "multi_agent_v1send_input",
+                             "collaborationspawn_agent", "collaborationwait_agent",
+                             "collaborationsend_message", "collaborationlist_agents", "collaborationfollowup_task",
+                             "collaborationinterrupt_agent", "multi_agent_v1close_agent", "multi_agent_v1resume_agent"):
+                    with self.subTest(transcript=transcript, tool=tool):
+                        self.assertIsNone(rodar("codex", {**cp, "transcript_path": transcript, "tool_name": tool}))
+                for tool in ("apply_patch", "collaborationapply_patch", "multi_agent_v1apply_patch"):
+                    self.assertTrue(negou(rodar("codex", {**cp, "transcript_path": transcript, "tool_name": tool})), tool)
             self.assertIsNone(rodar("codex", {**cp, "transcript_path": exe}, CLI))
             self.assertIsNone(rodar("codex", {**cp, "transcript_path": cc}, CLI))
             self.assertIsNone(rodar("codex", {**cp, "transcript_path": sub}))
@@ -342,8 +390,8 @@ class Trava(Limpo):  # scenarios 1-3
             self.assertTrue(negou(rodar("codex", {**cp, "transcript_path": outro},
                                         cfg={"codex_interactive_originators": ["outro"]})))
             self.assertIsNone(rodar("codex", {**cp, "transcript_path": tui}, cfg={"codex_interactive_originators": ["outro"]}))
-            for ferr in ("apply_patch", "Write"):  # Codex has no handoff-path exception
-                self.assertTrue(negou(rodar("codex", {**cp, "tool_name": ferr, "transcript_path": tui})), ferr)
+            self.assertTrue(negou(rodar("codex", {**cp, "tool_name": "Write", "transcript_path": tui})))
+            self.assertTrue(negou(rodar("claude", {**PRE, "tool_name": "update_goal", "tool_input": {"status": "blocked"}}, CLI)))
 
 
 class Idioma(Limpo):  # scenario 5
@@ -431,14 +479,92 @@ class MigracaoDaConfig(Limpo):  # 0.2.0: synclabs-relay/config.json is copied on
         self.assertEqual(relay.ler_config(env, str(SB), False)["mode"], "off")
         self.assertEqual(json.loads((base / "sync_relay" / "config.json").read_text("utf-8"))["mode"], "off")
 
+    def test_link_quebrado_na_config_nova_mantem_o_padrao(self):
+        env, base = self._env()
+        antiga = base / "synclabs-relay" / "config.json"
+        antiga.parent.mkdir(parents=True)
+        antiga.write_text(json.dumps({"handoff_dir": str(base / "handoffs")}), "utf-8")
+        nova = base / "sync_relay" / "config.json"
+        nova.parent.mkdir()
+        alvo = base / "missing.json"
+        try:
+            nova.symlink_to(Path("..") / alvo.name)
+        except (OSError, NotImplementedError):
+            self.skipTest("cannot create symlinks here")
+
+        self.assertEqual(relay.ler_config(env, str(SB), os.name == "nt")["handoff_dir"], "")
+        self.assertEqual(nova.readlink(), Path("..") / alvo.name)
+        self.assertFalse(alvo.exists())
+
+    def test_escritor_concorrente_vence_a_migracao(self):
+        from unittest import mock
+
+        env, base = self._env()
+        antiga = base / "synclabs-relay" / "config.json"
+        antiga.parent.mkdir(parents=True)
+        antiga.write_bytes(b'{"mode": "remind"}')
+        nova = base / "sync_relay" / "config.json"
+        copyfile = shutil.copyfile
+
+        def copiar(origem, destino):
+            with nova.open("xb") as f:
+                f.write(b'{"mode": "off"}')
+            return copyfile(origem, destino)
+
+        with mock.patch.object(relay.shutil, "copyfile", side_effect=copiar):
+            self.assertEqual(relay.ler_config(env, str(SB), os.name == "nt")["mode"], "off")
+        self.assertEqual(nova.read_bytes(), b'{"mode": "off"}')
+        self.assertEqual(list(nova.parent.iterdir()), [nova])
+
+    def test_copia_interrompida_nao_publica_e_tenta_de_novo(self):
+        from unittest import mock
+
+        env, base = self._env()
+        antiga = base / "synclabs-relay" / "config.json"
+        antiga.parent.mkdir(parents=True)
+        antiga.write_bytes(b'{"mode": "remind"}')
+        nova = base / "sync_relay" / "config.json"
+        nt = os.name == "nt"
+
+        def falhar(_origem, destino):
+            Path(destino).write_bytes(b'{"mode":')
+            raise OSError("copy interrupted")
+
+        with mock.patch.object(relay.shutil, "copyfile", side_effect=falhar):
+            self.assertEqual(relay.ler_config(env, str(SB), nt)["mode"], "remind")
+        self.assertEqual(list(nova.parent.iterdir()), [])
+        self.assertEqual(relay.ler_config(env, str(SB), nt)["mode"], "remind")
+        self.assertEqual(nova.read_bytes(), antiga.read_bytes())
+
+    def test_sem_hard_link_le_a_antiga_e_tenta_migrar_de_novo(self):
+        from errno import ENOTSUP
+        from unittest import mock
+
+        env, base = self._env()
+        antiga = base / "synclabs-relay" / "config.json"
+        antiga.parent.mkdir(parents=True)
+        antiga.write_bytes(b'{"mode": "remind"}')
+        nova = base / "sync_relay" / "config.json"
+        nt = os.name == "nt"
+
+        with mock.patch.object(relay, "os", mock.Mock(wraps=os)) as sistema:
+            sistema.name = "posix"
+            sistema.link.side_effect = OSError(ENOTSUP, "hard links unavailable")
+            self.assertEqual(relay.ler_config(env, str(SB), nt)["mode"], "remind")
+            sistema.link.assert_called_once()
+        self.assertEqual(list(nova.parent.iterdir()), [])
+        self.assertEqual(relay.ler_config(env, str(SB), nt)["mode"], "remind")
+        self.assertEqual(nova.read_bytes(), antiga.read_bytes())
+
     def test_sem_antiga_nao_cria_nada_e_config_explicita_nao_migra(self):
         env, base = self._env()
         base.mkdir(parents=True)
         relay.ler_config(env, str(SB), False)
         self.assertFalse((base / "sync_relay").exists())
         (base / "synclabs-relay").mkdir()
-        (base / "synclabs-relay" / "config.json").write_text("{}", "utf-8")
-        relay.ler_config({**env, "SYNC_RELAY_CONFIG": str(base / "x.json")}, str(SB), False)
+        (base / "synclabs-relay" / "config.json").write_text('{"mode": "remind"}', "utf-8")
+        explicita = {**env, "SYNC_RELAY_CONFIG": str(base / "x.json")}
+        self.assertEqual(relay.ler_config(explicita, str(SB), False)["mode"], "enforce")
         self.assertFalse((base / "sync_relay").exists())
 
 
@@ -532,6 +658,52 @@ class Passagem(Limpo):
         self.assertEqual(Path(usada).read_text("utf-8"), "short one")
         self.assertFalse(arq.exists())
         self.assertNotIn("short one", ctx(rodar("claude", SS, CLI)))  # already used: only the table
+
+    def test_resumo_visivel_em_ambos_os_clis_sem_perder_detalhe(self):
+        resumo = "- Status: migration checked\n- In progress: smoke test\n- Pending: sign-off\n- Next: inspect logs"
+        body = "<!-- sync-relay-summary -->\n" + resumo + "\n<!-- /sync-relay-summary -->\n\nTechnical detail: logs/run.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            for cli in ("claude", "codex"):
+                with self.subTest(cli=cli):
+                    start = {**SS, "source": "clear" if cli == "claude" else "startup",
+                             "session_id": "aaaaaaaa-1111",
+                             "transcript_path": rollout(tmp, "codex-tui")}
+                    env = {**CLI, "CLAUDE_PID": "42"}
+                    pedido = ctx(rodar(cli, {**start, "hook_event_name": "UserPromptSubmit", "prompt": "relay"}, env))
+                    self.assertIn("<!-- sync-relay-summary -->", pedido)
+                    self.assertIn("<!-- /sync-relay-summary -->", pedido)
+                    arq = re.search(r"(\S+\.md)", pedido).group(1)
+                    Path(arq).write_text(body, "utf-8")
+                    out = rodar(cli, start, env)
+                    self.assertIn("Handoff summary", out["systemMessage"])
+                    self.assertIn(resumo, out["systemMessage"])
+                    self.assertNotIn("Blockers:", out["systemMessage"])
+                    self.assertNotIn("logs/run.json", out["systemMessage"])
+                    self.assertIn("relay off", out["systemMessage"])
+                    self.assertTrue(ctx(out).endswith(body))
+                    self.assertFalse(Path(arq).exists())
+                    self.assertNotIn(resumo, (rodar(cli, start, env) or {}).get("systemMessage", ""))
+
+    def test_passagem_antiga_pede_resumo_na_primeira_resposta(self):
+        self.escreve("Technical detail only")
+        r = rodar("claude", SS, CLI, {"mode": "off"})
+        self.assertIn("first reply", ctx(r))
+        self.assertIn("Omit unknowns", ctx(r))
+        self.assertTrue(ctx(r).endswith("Technical detail only"))
+
+    def test_resumo_visivel_rejeita_controles_do_terminal(self):
+        for invalido in ("\x1b[31mcheck logs", "left\u202eright", "\n".join(["- line"] * 11), "x" * 1201):
+            with self.subTest(invalido=invalido[:20]):
+                self.escreve("<!-- sync-relay-summary -->\n- Next: " + invalido + "\n<!-- /sync-relay-summary -->\n")
+                r = rodar("claude", SS, CLI)
+                self.assertNotIn("Handoff summary", r["systemMessage"])
+                self.assertIn("first reply", ctx(r))
+
+    def test_resumo_no_fim_do_arquivo_e_visivel_com_trava_desligada(self):
+        p = self.escreve("")
+        p.write_bytes("\ufeff<!-- sync-relay-summary -->\r\n- Blocker: waiting for access\r\n<!-- /sync-relay-summary -->".encode("utf-8"))
+        r = rodar("claude", SS, CLI, {"mode": "off"})
+        self.assertEqual(r["systemMessage"], "Handoff summary\n- Blocker: waiting for access")
 
     def test_claude_para_codex_e_inverso(self):  # scenario 8
         with tempfile.TemporaryDirectory() as t:
@@ -717,12 +889,54 @@ class Passagem(Limpo):
         self.assertLessEqual(len(c.encode("utf-16-le")) // 2, 9000)
         self.assertTrue(c.endswith(EN["routing_cut"]))
 
-    def test_corte_em_utf16(self):  # C4
-        arq = self.escreve("# Long\n" + "\U0001F600" * 20000)
-        c = ctx(rodar("claude", {**SS, "source": "clear"}, CLI))
-        self.assertLessEqual(len(c.encode("utf-16-le")) // 2, 9000)
-        self.assertGreater(len(c), 4000)
-        self.assertFalse(arq.exists())
+    def test_menu_e_passagem_no_limite_de_contexto(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for cli, tool in (("claude", "AskUserQuestion"), ("codex", "request_user_input")):
+                for glyph in ("x", "\U0001F600"):
+                    with self.subTest(cli=cli, glyph=glyph):
+                        body = glyph * 8000
+                        arq = self.escreve(body)
+                        start = {**SS, "transcript_path": rollout(tmp, "codex-tui")}
+                        c = ctx(rodar(cli, start, CLI, {"lang": "en"}))
+                        self.assertLessEqual(len(c.encode("utf-16-le")) // 2, 9000)
+                        self.assertFalse(arq.exists())
+                        used, = HD.glob("*.usada.md")
+                        self.assertEqual(used.read_text("utf-8"), body)
+                        used.unlink()
+                        self.assertTrue(f"call {tool}" in c, "SessionStart lost the decision instruction")
+                        if glyph == "x":
+                            self.assertTrue(c.endswith(body), "Handoff should fit without clipping")
+                        else:
+                            self.assertIn(f"[handoff cut] Full text in file {used}", c)
+                            self.assertGreater(len(c), 4000)
+
+    def test_passagem_com_caminho_longo(self):
+        from unittest import mock
+        body = "x" * 8000
+        env = {**SBENV, **CLI}
+        for size in (750, 4250):
+            with self.subTest(size=size):
+                base = "/" + ("x" * 124 + "/") * (size // 125 - 1) + "x" * 124
+                path = base + "/" + "handoff-" * 8 + "1.usada.md"
+                with mock.patch.object(relay, "handoff_pendente", return_value=(body, path, "pending.md", None)):
+                    output, _ = relay.processar(SS, "claude", env, str(SB), os.name == "nt")
+                c = ctx(output)
+                self.assertTrue(path in c, "The claimed file must be referenced")
+                self.assertLessEqual(len(c.encode("utf-16-le")) // 2, 9000)
+                if size == 750:
+                    self.assertTrue(c.endswith(body), "The authoritative handoff fits in full")
+                    self.assertNotIn("call AskUserQuestion", c)
+                else:
+                    self.assertTrue("call AskUserQuestion" in c, "The reference and optional menu fit")
+                    self.assertTrue("x" * 100 in c.replace(path, ""), "The preview must include body text")
+
+    def test_tabela_com_surrogate_nao_perde_passagem(self):
+        body = "intact handoff " + "x" * 7985
+        self.escreve(body)
+        cfg = {"lang": "en", "routing": {"lookup": {"claude": {"agent": "\ud800" + "x" * 3000}}}}
+        c = ctx(rodar("claude", SS, CLI, cfg))
+        self.assertTrue(c.endswith(body), "Malformed routing guidance must leave the full handoff")
+        self.assertIn("call AskUserQuestion", c)
 
     def test_pasta_com_link_simbolico(self):  # scenario 11
         alvo = SB / "elsewhere"
@@ -821,6 +1035,24 @@ class Juncao(Limpo):
         self.assertEqual(arq.read_text("utf-8"), "keep me")
         self.assertEqual([p.name for p in HD.iterdir()], [arq.name])
 
+    def test_excecao_ao_ler_arquivo_reivindicado_devolve_o_marcador(self):
+        from unittest import mock
+        arq = self.pede(self.A, "111", "state of A")
+        marker = HD / "_req-111.txt"
+        original = marker.read_bytes()
+
+        def open_file(path, *args, **kwargs):
+            if str(path).endswith(".usada.md"):
+                raise RuntimeError("claimed file read failed")
+            return open(path, *args, **kwargs)
+
+        env = {**SBENV, **CLI, "SYNC_RELAY_CONFIG": str(SB / "config.json"), "CLAUDE_PID": "111"}
+        with mock.patch.object(relay, "open", create=True, side_effect=open_file):
+            relay.processar({**SS, "source": "clear"}, "claude", env, str(SB), os.name == "nt")
+        self.assertEqual(arq.read_text("utf-8"), "state of A")
+        self.assertEqual(marker.read_bytes(), original)
+        self.assertIn("state of A", self.clear("111"))
+
     def test_excecao_depois_da_posse_devolve_o_marcador(self):  # v0.1.1: given back with its marker, never stranded
         from unittest import mock
         a = self.pede(self.A, "111", "state of A")
@@ -828,7 +1060,7 @@ class Juncao(Limpo):
         nome, quando = m.read_text("utf-8"), os.stat(m).st_mtime_ns
         env = {**SBENV, "SYNC_RELAY_CONFIG": str(SB / "config.json"), "LANG": "en_US.UTF-8",
                "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_PID": "111"}
-        with mock.patch.object(relay, "_u16", side_effect=RuntimeError("boom")):
+        with mock.patch.object(relay, "contexto", side_effect=RuntimeError("boom")):
             saida, _ = relay.processar({**SS, "source": "clear", "session_id": "novo-1"}, "claude", env, str(SB),
                                        os.name == "nt")
         self.assertIsNone(saida)
@@ -931,6 +1163,14 @@ class EscritaDaPassagem(Limpo):
 
     def w(self, caminho, ferr="Write", cli="claude"):
         return rodar(cli, {**PRE, "tool_name": ferr, "tool_input": {"file_path": caminho}}, CLI)
+
+    def test_pretool_input_invalido_segue_a_politica_normal(self):
+        for nome, entrada in (("Write", [None]), ("Read", [None]),
+                              ("Write", {"file_path": []}), ("Write", {"file_path": str(HD / "x\0.md")}),
+                              ([], {})):
+            with self.subTest(nome=nome, entrada=entrada):
+                r = rodar("claude", {**PRE, "tool_name": nome, "tool_input": entrada}, CLI)
+                self.assertTrue(negou(r))
 
     def test_so_a_pasta(self):
         ok = str(HD / (SX + ".md"))
@@ -1647,10 +1887,17 @@ def est(n=100, piso=10000, cruz=None, t0=0, t1=0, proj="aaaaaaaa", e0=1000.0, ka
     """A synthetic per-transcript state (what stats/*.json holds). Default: crossed every Y up to 100k at request n-15."""
     cruz = {str(y): n - 15 for y in range(10000, 100001, 10000)} if cruz is None else cruz
     e = relay.novo_estado("claude")
-    e.update(ok=True, n=n, piso=piso, cruz=cruz, t0=t0, t1=t1, proj=proj, e0=e0, nk=n - 1, sk=kappa * (n - 1),
+    e.update(ok=True, n=n, piso=piso, t0=t0, t1=t1, proj=proj, e0=e0, nk=n - 1, sk=kappa * (n - 1),
              maxg=max((int(y) for y in cruz), default=0))
+    e["economia"] = {str(y): n * kappa * (y - relay.H_TOK) for y in relay.GRADE}
+    cruza_em(e, cruz)
     e.update(kw)
     return e
+
+
+def cruza_em(e, cruz):
+    e["cruz"] = cruz
+    e["economia_ao_cruzar"] = {y: e["economia"][y] * pedido / e["n"] for y, pedido in cruz.items()}
 
 
 def historia(t, n=12, quantos=12):
@@ -1687,8 +1934,10 @@ class Leitor(AprendeBase):
                                  ("claude-haiku-5-5", (0.1, 100000, 5)), ("claude-opus-4-1", (0.1, 0, 1)), ("claude-opus-5-50", (0.1, 0, 1)),
                                  (None, (0.1, 0, 1))):
             self.assertEqual(p("claude", modelo), esperado, modelo)
-        for modelo, esperado in (("gpt-6.2-sol", (0.05, 272000, 2)), ("gpt-6.1-sol", (0.05, 0, 1)), ("gpt-6-sol", (0.1, 0, 1)),
-                                 ("gpt-6-luna", (0.1, 0, 1)), (None, (0.1, 0, 1))):
+        for modelo, esperado in (("gpt-6.2-sol", (0.05, 272000, 2)), ("gpt-6.2-astra", (0.05, 272000, 2)),
+                                 ("gpt-6.1-sol", (0.05, 272000, 2)), ("gpt-6.1-terra", (0.05, 272000, 2)),
+                                 ("gpt-6-sol", (0.1, 272000, 2)), ("gpt-6-astra", (0.1, 272000, 2)),
+                                 ("gpt-6-luna", (0.1, 272000, 2)), (None, (0.1, 0, 1))):
             self.assertEqual(p("codex", modelo), esperado, modelo)
 
     def test_t3_custo_do_pedido(self):  # hit = r; failure (write over half the context) = weighted write price
@@ -1726,6 +1975,34 @@ class Leitor(AprendeBase):
             self.aprende(t, "codex")
             es = [json.loads(p.read_text()) for p in (BASE / "stats").glob("codex-*.json")]
             self.assertEqual(sorted(e["ign"] for e in es), [0] * 3 + [1] * 9)
+
+    def test_codex_cobra_escrita_observada_sem_duplicar_tokens(self):
+        eventos = eventos_codex([(100000, 20000, 100003), (120000, 30000, 220006)])
+        eventos[2]["payload"]["info"]["last_token_usage"]["cache_write_input_tokens"] = 10000
+        eventos[3]["payload"]["info"]["last_token_usage"]["cache_write_input_tokens"] = 80000
+        e = ler_tudo("codex", eventos)
+        self.assertEqual(e["piso"], 100000)
+        self.assertAlmostEqual(e["e0"], 78500)
+        self.assertAlmostEqual(e["sk"], 110000 / 90000)
+        del eventos[2]["payload"]["info"]["last_token_usage"]["cache_write_input_tokens"]
+        self.assertAlmostEqual(ler_tudo("codex", eventos)["e0"], 76000)
+
+    def test_cruzar_faixa_reprecifica_a_entrada_que_sobra(self):
+        for x, economia in ((127000, 53500), (127001, 13500)):
+            with self.subTest(haiku_context=x):
+                e = ler_tudo("claude", [lin_claude(i, ctx, "claude-haiku-5-5", ent=0)
+                                        for i, ctx in enumerate((80000, x))])
+                self.assertAlmostEqual(e["economia"]["30000"], economia)
+        e = ler_tudo("codex", eventos_codex([(240000, 240000, 240003), (299000, 299000, 539006)],
+                                           modelo="gpt-6.2-astra"))
+        self.assertAlmostEqual(e["economia"]["30000"], 16300)
+        inicio = lin_claude(0, 80000, "claude-haiku-5-5", ent=0)
+        for pedido, economia in (
+            (lin_claude(1, 127000, "claude-haiku-5-5", e1=107000, ent=0), 918000),
+            (lin_claude(1, 127000, "claude-haiku-5-5", ent=107000), 445000),
+        ):
+            e = ler_tudo("claude", [inicio, pedido])
+            self.assertAlmostEqual(e["economia"]["30000"], economia)
 
     def test_t5_incremental_igual_a_leitura_inteira(self):
         ls = [lin_claude(i, 90000 + i * 20000) for i in range(10)]
@@ -1816,20 +2093,49 @@ class Agregador(unittest.TestCase):
         self.assertEqual((r["d"], r["n"], r["fonte"]), (30000, 8, "aprendido"))
         self.assertAlmostEqual(r["kappa"], 0.05)
 
+    def test_economia_de_faixa_antecipa_o_ponto_aprendido(self):
+        # At Y=20k, 110k becomes 93k. The old 8.5k saving per response missed the 45.7k total.
+        e = ler_tudo("claude", [lin_claude(i, ctx, "claude-haiku-5-5", ent=0)
+                                for i, ctx in enumerate([80000] + [110000] * 12)])
+        self.assertEqual(relay.ponto_aprendido([e] * 8)["d"], 20000)
+
+    def test_contexto_cai_depois_de_cruzar_o_ponto(self):
+        contextos = [30000, 320000] + [30000] * 5
+        estados = [ler_tudo("codex", eventos_codex(
+            [(x, x, total) for x, total in zip(contextos, accumulate(contextos))],
+            t=T0 + i * 100000)) for i in range(8)]
+        # The later replies contain only the fixed floor.
+        for e in estados:
+            self.assertAlmostEqual(e["economia"]["290000"] - e["economia_ao_cruzar"]["290000"], 0)
+        self.assertEqual(relay.ponto_aprendido(estados)["fonte"], "tarde")
+
+    def test_piso_fixo_nao_vira_economia_depois_da_queda(self):
+        contextos = [30000, 320000] + [30000] * 30
+        estados = [ler_tudo("codex", eventos_codex(
+            [(x, x, total) for x, total in zip(contextos, accumulate(contextos))],
+            t=T0 + i * 100000)) for i in range(8)]
+        self.assertEqual(relay.ponto_aprendido(estados)["fonte"], "tarde")
+
+    def test_corte_desconta_o_handoff_do_crescimento_observado(self):
+        contextos = [30000, 80000, 35000]
+        e = ler_tudo("codex", eventos_codex(
+            [(x, x, total) for x, total in zip(contextos, accumulate(contextos))]))
+        self.assertAlmostEqual(e["economia"]["50000"] - e["economia_ao_cruzar"]["50000"], 100)
+
     def test_t9_o_quantil_p25_decide(self):  # 2 of 8 sessions ran out early: still pays; 3 of 8: p25 is one of them, it does not
         a = self.ss()
         for e in a[:2]:
-            e["cruz"] = {k: e["n"] - 2 for k in e["cruz"]}
+            cruza_em(e, {k: e["n"] - 2 for k in e["cruz"]})
         self.assertEqual(relay.ponto_aprendido(a)["d"], 30000)
         for e in a[:3]:
-            e["cruz"] = {k: e["n"] - 2 for k in e["cruz"]}
+            cruza_em(e, {k: e["n"] - 2 for k in e["cruz"]})
         r = relay.ponto_aprendido(a)  # the median (15) would pay; p25 (2) does not
         self.assertEqual(r["fonte"], "tarde")
 
     def test_t10_nada_se_paga_vai_ate_o_limite_fisico(self):  # no range of its own: d = the end of the search grid, the cap decides
         a = self.ss()
         for e in a:
-            e["cruz"] = {k: e["n"] - 3 for k in e["cruz"]}
+            cruza_em(e, {k: e["n"] - 3 for k in e["cruz"]})
         r = relay.ponto_aprendido(a)
         self.assertEqual((r["d"], r["fonte"]), (relay.GRADE[-1], "tarde"))
         self.assertEqual(relay.ponto_de_troca(30000, r["d"], 967000), 30000 + (967000 - 30000) * 8 // 10)
@@ -1838,7 +2144,7 @@ class Agregador(unittest.TestCase):
         out = []
         for i in range(8):
             m = est(t0=T0 + i * 100000, t1=T0 + i * 100000 + 5000, proj="m%07d" % i, maxg=100000)
-            m["cruz"] = {k: m["n"] - 3 for k in m["cruz"]}
+            cruza_em(m, {k: m["n"] - 3 for k in m["cruz"]})
             f = est(n=40, cruz={}, t0=m["t1"] + 60, t1=m["t1"] + 1000, proj=m["proj"] if ligar else "f%07d" % i, **filho)
             out += [m, f]
         return out
@@ -1867,6 +2173,33 @@ class Agregador(unittest.TestCase):
 
 
 class Disco(AprendeBase):
+    def test_learned_antigo_e_ignorado_antes_de_recalcular(self):
+        BASE.mkdir(parents=True)
+        arquivo = BASE / "learned.json"
+        entrada = {"d": 50000, "n": 8, "fonte": "aprendido"}
+        arquivo.write_text(json.dumps({"v": 1, "claude": entrada, "codex": entrada}), "ascii")
+        for cli in ("claude", "codex"):
+            with self.subTest(cli=cli):
+                self.assertEqual(relay.limiar_efetivo(relay.mesclar({}), cli, SBENV, str(SB), NT), (150000, "default", None))
+                cfg = relay.mesclar({"threshold_tokens": 70000})
+                self.assertEqual(relay.limiar_efetivo(cfg, cli, SBENV, str(SB), NT), (70000, "config", None))
+        with tempfile.TemporaryDirectory() as t:
+            historia(t, n=8)
+            res = self.aprende(t)["res"]
+        self.assertIsNotNone(res)
+        self.assertEqual(relay.validar_aprendido(arquivo.read_text("ascii"), "claude"), res)
+        self.assertNotIn("codex", json.loads(arquivo.read_text("ascii")))
+
+    def test_stats_anteriores_sao_recalculados_do_transcript(self):
+        with tempfile.TemporaryDirectory() as t:
+            historia(t, n=1)
+            self.aprende(t)
+            stat, = (BASE / "stats").glob("claude-*.json")
+            esperado = json.loads(stat.read_text("ascii"))
+            stat.write_text(json.dumps(dict(esperado, v=3, sk=999)), "ascii")
+            self.assertEqual(self.aprende(t)["feitos"], 1)
+            self.assertEqual(json.loads(stat.read_text("ascii")), esperado)
+
     def test_t12_retencao_90_dias_e_300_linhas(self):
         pasta = BASE / "stats"
         pasta.mkdir(parents=True)
@@ -1993,7 +2326,7 @@ class Vetores02(unittest.TestCase):
 class Aviso(AprendeBase):  # T18: the Stop warning uses the learned D and says where it came from
     def aprendido(self, d=100000, n=23):
         BASE.mkdir(parents=True, exist_ok=True)
-        (BASE / "learned.json").write_text(json.dumps({"v": 1, "em": 1, "claude": {"d": d, "n": n, "fonte": "aprendido"}}), "utf-8")
+        (BASE / "learned.json").write_text(json.dumps({"v": relay.VERSAO_APRENDIDO, "em": 1, "claude": {"d": d, "n": n, "fonte": "aprendido"}}), "utf-8")
 
     def test_t18_aviso_usa_o_aprendido_e_diz_a_origem(self):
         with tempfile.TemporaryDirectory() as t:
@@ -2012,12 +2345,50 @@ class Aviso(AprendeBase):  # T18: the Stop warning uses the learned D and says w
     def test_aviso_do_codex_tambem(self):
         with tempfile.TemporaryDirectory() as t:
             BASE.mkdir(parents=True, exist_ok=True)
-            (BASE / "learned.json").write_text(json.dumps({"v": 1, "em": 1, "codex": {"d": 100000, "n": 9, "fonte": "aprendido"}}), "utf-8")
+            (BASE / "learned.json").write_text(json.dumps({"v": relay.VERSAO_APRENDIDO, "em": 1, "codex": {"d": 100000, "n": 9, "fonte": "aprendido"}}), "utf-8")
             alto = rollout(t, "codex-tui", 200000, primeiro=90000)  # +110k
             self.assertIn("learned from 9 sessions", rodar("codex", {**STOP, "transcript_path": alto}, {"LANG": "en_US.UTF-8"})["systemMessage"])
 
 
 class Comando(AprendeBase):
+    def test_t9_relay_learn_bloqueia_so_sessao_elegivel(self):
+        with tempfile.TemporaryDirectory() as t:
+            inicio = {**UPS, "prompt": "relay learn"}
+            casos = (
+                ("claude", inicio, {**CLI, "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}),
+                ("claude", {**inicio, "agent_id": "worker"}, CLI),
+                ("codex", {**inicio, "transcript_path": rollout(t, "codex_exec")}, CLI),
+                ("codex", {**inicio, "transcript_path": rollout(t, "codex-tui", source={"subagent": {}})}, CLI),
+            )
+            for cli, evento, ambiente in casos:
+                with self.subTest(cli=cli, evento=evento):
+                    self.assertIsNone(rodar(cli, evento, ambiente))
+                    self.assertFalse(BASE.exists())
+            # Unknown host signals still permit an explicitly typed command.
+            desconhecida = rodar("codex", inicio, CLI, {"adaptive": False})
+            self.assertEqual(desconhecida["reason"], CMD_LEARN(EN["learn_off"]))
+
+    def test_t9_entry_points_respeitam_adaptive_false_por_alias(self):
+        config = SB / "legacy-adaptive.json"
+        config.write_text(json.dumps({**BASE_CFG, "adaptive": False}), encoding="utf-8")
+        self.addCleanup(config.unlink)
+        env = {**SBENV, **CLI, "SYNCLABS_RELAY_CONFIG": str(config)}
+        evento = {**SS, "source": "startup"}
+        for args in (["learn", "claude"], ["learn-bg", "claude"], ["claude"]):
+            with self.subTest(args=args):
+                shutil.rmtree(BASE, ignore_errors=True)
+                entrada = io.TextIOWrapper(io.BytesIO(json.dumps(evento).encode()))
+                saida = io.StringIO()
+                with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", ["relay", *args]), \
+                        mock.patch.object(sys, "stdin", entrada), mock.patch.object(sys, "stdout", saida), \
+                        mock.patch.object(relay, "aprender") as aprende, mock.patch.object(subprocess, "Popen") as po:
+                    relay.main()
+                self.assertFalse(aprende.called, "adaptive off must not start learning")
+                self.assertFalse(po.called, "adaptive off must not spawn a learner")
+                self.assertFalse(BASE.exists())
+                if args[0] == "learn":
+                    self.assertEqual(saida.getvalue(), "claude: adaptive=off\n")
+
     def test_t19_learn_imprime_so_numeros(self):
         with tempfile.TemporaryDirectory() as t:
             historia(t, n=10)
@@ -2130,7 +2501,7 @@ class Correcoes(AprendeBase):  # review of 0.3.0: findings 1-8
     def test_tarde_sem_limite_do_codex_usa_a_regra_da_0_1_1(self):
         with tempfile.TemporaryDirectory() as t:
             BASE.mkdir(parents=True, exist_ok=True)
-            (BASE / "learned.json").write_text(json.dumps({"v": 1, "em": 1, "codex": {"d": 900000, "n": 9, "fonte": "tarde"}}), "utf-8")
+            (BASE / "learned.json").write_text(json.dumps({"v": relay.VERSAO_APRENDIDO, "em": 1, "codex": {"d": 900000, "n": 9, "fonte": "tarde"}}), "utf-8")
             tr = rollout(t, "codex-tui", 190000, primeiro=30000)  # +160k, floor 30k
             r = rodar("codex", {**STOP, "transcript_path": tr}, {"LANG": "en_US.UTF-8"})
             self.assertIn("(180k)", r["systemMessage"])  # floor 30k + the default 150k, not floor + 900k
@@ -2140,7 +2511,7 @@ class Correcoes(AprendeBase):  # review of 0.3.0: findings 1-8
     def test_tarde_com_limite_do_codex_continua_valendo(self):
         with tempfile.TemporaryDirectory() as t:
             BASE.mkdir(parents=True, exist_ok=True)
-            (BASE / "learned.json").write_text(json.dumps({"v": 1, "em": 1, "codex": {"d": 900000, "n": 9, "fonte": "tarde"}}), "utf-8")
+            (BASE / "learned.json").write_text(json.dumps({"v": relay.VERSAO_APRENDIDO, "em": 1, "codex": {"d": 900000, "n": 9, "fonte": "tarde"}}), "utf-8")
             cx = Path(t) / "cx"
             cx.mkdir()
             (cx / "config.toml").write_text("model_auto_compact_token_limit = 120000\n", "utf-8")
@@ -2200,9 +2571,9 @@ class Correcoes(AprendeBase):  # review of 0.3.0: findings 1-8
 
     # 5 (core side): a whole float is an integer in both implementations
     def test_learned_json_com_inteiros_escritos_como_float(self):
-        e = relay.validar_aprendido('{"v":1.0,"claude":{"d":140000.0,"n":23.0}}', "claude")
+        e = relay.validar_aprendido('{"v":2.0,"claude":{"d":140000.0,"n":23.0}}', "claude")
         self.assertEqual((e["d"], e["n"]), (140000, 23))
-        self.assertIsNone(relay.validar_aprendido('{"v":1,"claude":{"d":140000.5,"n":23}}', "claude"))
+        self.assertIsNone(relay.validar_aprendido('{"v":2,"claude":{"d":140000.5,"n":23}}', "claude"))
 
     # 6: only the owner of the lock deletes it
     def test_o_filho_so_apaga_a_propria_trava(self):
@@ -2288,7 +2659,7 @@ class Correcoes(AprendeBase):  # review of 0.3.0: findings 1-8
         with tempfile.TemporaryDirectory() as t:
             historia(t, n=10)
             BASE.mkdir(parents=True, exist_ok=True)
-            (BASE / "learned.json").write_text(json.dumps({"v": 1, "em": 1, "codex": {"d": 90000, "n": 9, "fonte": "aprendido"}}), "utf-8")
+            (BASE / "learned.json").write_text(json.dumps({"v": relay.VERSAO_APRENDIDO, "em": 1, "codex": {"d": 90000, "n": 9, "fonte": "aprendido"}}), "utf-8")
             self.assertTrue(self.aprende(t)["res"])
             j = json.loads((BASE / "learned.json").read_text("ascii"))
             self.assertEqual(j["codex"]["d"], 90000)

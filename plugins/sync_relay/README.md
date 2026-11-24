@@ -2,16 +2,20 @@
 
 One plugin for Claude Code and Codex: keeps the main session delegating, hands a session over to a fresh one, and warns at the switch point. On Claude Code it also adds the `/relay` command, a fixed button `sync_relay auto: on/off` (pt-BR: `ligado/desligado`) and a status line (`sync_relay: auto off · 45k of 150k`). Codex ignores that part (the mod).
 
+Run the install commands from the repository root.
+
+If you already use 0.2.1, follow the [migration steps](../../docs/faq.md#how-do-i-upgrade-from-021) before installing.
+
 ```sh
-claude plugin marketplace add sync-labs-team/plugins
-claude plugin install sync-relay@sync-labs
+claude plugin marketplace add ./
+claude plugin install sync_relay@sync_relay
 ```
 
 Codex (not tested in a real session):
 
 ```sh
-codex plugin marketplace add sync-labs-team/plugins
-codex plugin add sync-relay@sync-labs
+codex plugin marketplace add .
+codex plugin add sync_relay@sync_relay
 ```
 
 Needs Python 3.9 or newer as `python3`. Codex runs the hooks only after you approve them with `/hooks`.
@@ -32,6 +36,6 @@ The mod uses the Claude Code mods API (early access, can change). With it active
 
 On Claude Code the plugin pre-approves one `Write`: the session's own handoff file, under strict conditions. Your `deny` and `ask` rules still apply.
 
-The technical name is `sync-relay` (kebab-case), installed from the Sync Labs catalog `sync-labs`; the product keeps `sync_relay`.
+Claude Code accepts `sync_relay` locally. Claude.ai marketplace sync requires kebab-case, and `claude plugin validate --strict` treats the naming warning as an error.
 
 Everything else is in the [repository README](../../README.md) ([pt-BR](../../README.pt-BR.md), [es](../../README.es.md)) and in [docs/](../../docs).

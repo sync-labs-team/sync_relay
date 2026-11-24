@@ -32,7 +32,9 @@ import shutil
 import stat
 import statistics
 import sys
+import tempfile
 import time
+from unicodedata import category
 from fnmatch import fnmatchcase
 from datetime import datetime
 from pathlib import Path
@@ -48,7 +50,12 @@ LIVRES = {
     "Poll",  # Code Mode: waits for the result of the REPL or of a background agent
     # Codex
     "spawn_agent", "wait_agent", "wait", "send_input", "send_message", "followup_task", "list_agents",
+    "multi_agent_v1wait_agent", "multi_agent_v1send_input",
+    "collaborationspawn_agent", "collaborationwait_agent",
+    "collaborationsend_message", "collaborationlist_agents", "collaborationfollowup_task",
+    "collaborationinterrupt_agent", "multi_agent_v1close_agent", "multi_agent_v1resume_agent",
     "interrupt_agent", "close_agent", "resume_agent", "update_plan", "request_user_input",
+    "request_user_input_async",
 }
 CAMADAS = ("lookup", "judgment", "build", "hard", "plan")
 
@@ -112,6 +119,9 @@ VALIDADE_PERMISSAO = 10 * 60  # the marker is fresh only while the handoff it as
 VALIDADE_HANDOFF = 30 * 60  # asked and switched right away; older belongs to another conversation
 LIMITE_CONTEXTO = 9000  # hooks doc: additionalContext over 10,000 chars becomes a file path + 2,000-char preview
 MAX_HANDOFF = 8000
+MAX_HANDOFF_SUMMARY = 1200
+SUMMARY_START = "<!-- sync-relay-summary -->"
+SUMMARY_END = "<!-- /sync-relay-summary -->"
 JANELA_200K = 200000
 JANELA_1M = 967000  # auto-compaction point of a 1M window (doc: model-config)
 JANELA_MIN = 100000  # CLAUDE_CODE_AUTO_COMPACT_WINDOW and autoCompactWindow: the doc's minimum
@@ -164,8 +174,7 @@ def mesclar(user):
 
 
 def migrar_config(env, home, nt):
-    """0.2.0: the product was renamed; copy the old config (synclabs-relay) to the new place once, never over a new one.
-    shortcut: runs on every read until the new file exists, drop it in 0.3.0."""
+    """Copy the pre-0.2.0 config without replacing the destination. Return the legacy path on failure."""
     novo = caminho_config(env, home, nt)
     if env.get("SYNC_RELAY_CONFIG") or os.path.exists(novo):
         return
@@ -173,16 +182,29 @@ def migrar_config(env, home, nt):
     antigo = m.join(m.dirname(m.dirname(novo)), "synclabs-relay", "config.json")
     try:
         if os.path.isfile(antigo):
-            os.makedirs(os.path.dirname(novo), exist_ok=True)
-            shutil.copyfile(antigo, novo)
+            pasta = os.path.dirname(novo)
+            os.makedirs(pasta, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=pasta, prefix=".config-") as tmp:
+                copia = os.path.join(tmp, "config.json")
+                shutil.copyfile(antigo, copia)
+                # Windows rename refuses to replace; POSIX needs a hard link for that guarantee.
+                publicar = os.rename if os.name == "nt" else os.link
+                publicar(copia, novo)
     except OSError:
-        pass  # cannot copy: the default config applies, as with any unreadable file
+        return antigo
 
 
 def ler_config(env, home, nt):
-    migrar_config(env, home, nt)
+    antiga = migrar_config(env, home, nt)
+    nova = caminho_config(env, home, nt)
     try:
-        with open(caminho_config(env, home, nt), encoding="utf-8-sig") as f:  # utf-8-sig drops a BOM
+        try:
+            arquivo = open(nova, encoding="utf-8-sig")  # drops a BOM
+        except FileNotFoundError:
+            if antiga is None:
+                raise
+            arquivo = open(nova if os.path.lexists(nova) else antiga, encoding="utf-8-sig")
+        with arquivo as f:
             return mesclar(json.load(f))
     except (OSError, ValueError, RecursionError):  # deeply nested JSON: default config, lock stays on
         return mesclar(None)
@@ -413,8 +435,11 @@ def limpar(pasta, padrao):
 
 def escrita_do_handoff(d, pasta):
     """Write allowed only to <handoff folder>/*.md, directly in it (no subfolder, no '..', no symlink)."""
-    f = (d.get("tool_input") or {}).get("file_path")
-    if d.get("tool_name") != "Write" or not isinstance(f, str) or not f or not os.path.isabs(f):
+    ti = d.get("tool_input")
+    if d.get("tool_name") != "Write" or not isinstance(ti, dict):
+        return False
+    f = ti.get("file_path")
+    if not isinstance(f, str) or not f or "\0" in f or not os.path.isabs(f):
         return False
     if pasta_segura(pasta, False) is None:
         return False
@@ -906,6 +931,8 @@ ORCAMENTO_S = 20.0  # time one learner child may take; nobody waits for it (it r
 TRAVA_S = 120  # a learner lock older than this is a dead child (ORCAMENTO_S plus the file being read): take it over
 LEITURAS = ("Read", "Grep", "Glob")
 MAX_D = 10_000_000  # integrity of learned.json only: the learned point has no range
+VERSAO_STATS = 4  # older aggregates include savings on fixed input
+VERSAO_APRENDIDO = 2
 
 
 def base_aprendizado(env, home, nt):
@@ -933,7 +960,7 @@ def validar_aprendido(texto, cli):
         j = json.loads(texto)
     except (ValueError, RecursionError, TypeError):
         return None
-    e = j.get(cli) if isinstance(j, dict) and _inteiro_json(j.get("v")) == 1 else None
+    e = j.get(cli) if isinstance(j, dict) and _inteiro_json(j.get("v")) == VERSAO_APRENDIDO else None
     if not isinstance(e, dict):
         return None
     d, n = _inteiro_json(e.get("d")), _inteiro_json(e.get("n"))
@@ -966,15 +993,14 @@ def limiar_efetivo(cfg, cli, env, home, nt):
 
 
 def preco_modelo(cli, modelo):
-    """(r, tier limit, tier multiplier): cache read price over the base input price, and the long-prompt tier (everything x mult
-    above the limit). Docs checked 20/11/2026: platform.claude.com/docs/en/about-claude/pricing (Opus 5.5 and Sonnet 5.5 read x0.05,
-    Fable and Mythos 5.1-5.2 x0.025, the rest x0.1; Haiku 5.5 x5 over 100k) and developers.openai.com/api/docs/pricing (gpt-6.2-sol
-    and gpt-6.1-sol cached x0.05, the rest x0.1; gpt-6.2-sol x2 over 272k). Unknown model: 0.1, no tier."""
+    """(cache read multiplier, tier limit, input multiplier above the limit). See the pricing sources in docs/how-it-works.md."""
     m = (modelo or "").lower().replace(".", "-")
     if cli == "codex":
-        if re.search(r"gpt-6-2-sol(?![0-9])", m):
+        if re.match(r"gpt-6-(?:2-(?:sol|astra)|1-(?:sol|terra))(?:-|$)", m):
             return 0.05, 272000, 2
-        return (0.05 if re.search(r"gpt-6-1-sol(?![0-9])", m) else 0.1), 0, 1
+        if re.match(r"gpt-6-(?:sol|astra|luna)(?:-|$)", m):
+            return 0.1, 272000, 2
+        return 0.1, 0, 1
     if re.search(r"(fable|mythos)-5-[12](?![0-9])", m):
         return 0.025, 0, 1
     if re.search(r"(opus|sonnet)-5-5(?![0-9])", m):
@@ -1014,7 +1040,8 @@ def carregar_sal(base, nt):
 
 def novo_estado(cli):
     """What is kept per transcript (stats/<cli>-<h8>.json): counters, no text. off = bytes consumed, ult = the last response."""
-    return {"v": 1, "cli": cli, "off": 0, "ok": False, "ign": 0, "ult": None, "n": 0, "piso": 0, "e0": 0.0, "sk": 0.0, "nk": 0,
+    return {"v": VERSAO_STATS, "cli": cli, "off": 0, "ok": False, "ign": 0, "ult": None, "n": 0, "piso": 0, "e0": 0.0, "sk": 0.0, "nk": 0,
+            "economia": {}, "economia_ao_cruzar": {},
             "maxg": 0, "cruz": {}, "pf": [], "sf": 0.0, "nf": 0, "rp": 0, "rs": 0, "nr": 0, "m": [0.1, 0, 1], "t0": 0, "t1": 0, "proj": "", "mt": 0}
 
 
@@ -1030,8 +1057,8 @@ def _ts(v):
 
 
 def _pedido(e, t, x, fresco, lido, falha, w):
-    """One response. x = context, fresco = input paid at the entry or write price, lido = tokens read from cache, falha = the
-    cache missed (more than half of the context was written), w = write price over the entry price. Costs in base input tokens."""
+    """One response. x = context, fresco = priced ordinary input and writes, lido = cached input, falha = cache miss,
+    w = marginal rate on a miss. Costs in base input tokens."""
     r, lim, mult = e["m"]
     f = mult if lim and x > lim else 1
     custo = (fresco + r * lido) * f
@@ -1042,14 +1069,24 @@ def _pedido(e, t, x, fresco, lido, falha, w):
         e["piso"] = x  # measured: whatever the API counted in the first response (CLAUDE.md, MCP, skills and all)
         e["e0"] = max(0.0, custo - r * f * x)  # what opening a session costs beyond a cache read of its floor
         return
-    e["sk"] += (w if falha else r) * f  # what a token cut from the context saves on this response
-    e["nk"] += 1
+    frescos = x - lido
+    taxa_fresco = fresco / frescos if frescos else 0
     g = x - e["piso"]
-    if g > e["maxg"]:
-        for y in GRADE:
-            if e["maxg"] < y <= g:
-                e["cruz"][str(y)] = e["n"]  # the response at which the session crossed y above its floor
-        e["maxg"] = g
+    for y in GRADE if g > H_TOK else ():
+        corte = min(y, g) - H_TOK
+        corte_fresco = min(corte, frescos) if falha else max(0, corte - lido)
+        restante = (frescos - corte_fresco) * taxa_fresco + (lido - (corte - corte_fresco)) * r
+        if lim and x - corte > lim:
+            restante *= mult
+        chave = str(y)
+        economia = e["economia"].get(chave, 0.0) + max(0.0, custo - restante)
+        e["economia"][chave] = economia
+        if e["maxg"] < y <= g:
+            e["cruz"][chave] = e["n"]
+            e["economia_ao_cruzar"][chave] = economia
+    e["maxg"] = max(e["maxg"], g)
+    e["sk"] += (w if falha else r) * f
+    e["nk"] += 1
     if e["n"] <= 1 + K_POS:
         e["pf"].append(fresco * f)
     else:
@@ -1106,11 +1143,16 @@ def _linha_codex(e, j, orig, primeira):
     u = info.get("last_token_usage")
     if type(tot) is not int or tot == e["ult"] or not isinstance(u, dict):
         return  # the event repeats: a request is a change of total_tokens
-    x, cached = _i(u.get("input_tokens")), _i(u.get("cached_input_tokens"))
+    x = _i(u.get("input_tokens"))
     if x <= 0:
         return
+    cached = min(x, _i(u.get("cached_input_tokens")))
+    frescos = x - cached
+    escritos = min(frescos, _i(u.get("cache_write_input_tokens")))
+    # shortcut: the rollout does not split writes by retention; use the default 30-minute rate until it does
+    fresco = frescos + 0.25 * escritos
     e["ult"] = tot
-    _pedido(e, _ts(j.get("timestamp")), x, x - cached, cached, (x - cached) * 2 > x, 1)  # no write surcharge in the pricing page [assumption]
+    _pedido(e, _ts(j.get("timestamp")), x, fresco, cached, frescos * 2 > x, fresco / frescos if frescos else 1)
     # shortcut: Codex rollouts are not scanned for read calls (only tokens); add it when a rollout field names them
 
 
@@ -1149,8 +1191,8 @@ def ler_pedidos(cli, caminho, e, prazo=None, orig=()):
 def ponto_aprendido(estados):
     """The learned point from per-transcript states: {d, n, fonte, ...} or None (fewer than MIN_SESSOES sessions at every growth
     level: cold, the caller uses the rule of v0.1.1). d = the smallest growth Y (above the floor) where, for the sessions that got there,
-    the 25th percentile of the responses still to come (their own and those of the sessions that continued them) is at least the
-    break-even N*(Y) = S(Y) / (kappa (Y - H)), S(Y) = K_H kappa (P + Y) + SAIDA O_H + E0 + X, X = measured cost of the first turns after
+    the 25th percentile of input savings after crossing (including sessions that continued them) covers S(Y).
+    S(Y) = K_H kappa (P + Y) + SAIDA O_H + E0 + X, X = measured cost of the first turns after
     a handoff. No Y pays: 'tarde', d = the end of the grid (the cap before compaction decides). No range of its own."""
     ss = [e for e in estados if e.get("ok") and not e.get("ign") and e["n"] >= 3]
     nk = sum(e["nk"] for e in ss)
@@ -1160,7 +1202,8 @@ def ponto_aprendido(estados):
     # chain: a session that opens right after another of the same project (same folder) continues it; no marker needed, so it
     # works on the history that already exists. One child per parent.
     filhos, adotados = {i: [] for i in range(len(ss))}, set()
-    for j in sorted(range(len(ss)), key=lambda k: ss[k]["t0"]):
+    ordem = sorted(range(len(ss)), key=lambda k: ss[k]["t0"])
+    for j in ordem:
         c = ss[j]
         cand = [(p["t1"], i) for i, p in enumerate(ss) if i != j and i not in adotados and c["t0"] and p["proj"] == c["proj"]
                 and p["maxg"] >= MIN_PAI and p["t1"] < c["t0"] <= p["t1"] + JANELA_FILHA]
@@ -1168,12 +1211,6 @@ def ponto_aprendido(estados):
             pai = max(cand)[1]
             adotados.add(pai)
             filhos[pai].append(j)
-    tot = {}
-
-    def pedidos(i):  # its responses plus those of every session that continued it
-        if i not in tot:
-            tot[i] = ss[i]["n"] + sum(pedidos(k) for k in filhos[i])
-        return tot[i]
     extras, leituras = [], []
     for lista in filhos.values():
         for k in lista:
@@ -1186,11 +1223,16 @@ def ponto_aprendido(estados):
     e0, piso = statistics.median(e["e0"] for e in ss), statistics.median(e["piso"] for e in ss)
     suporte, d = False, None
     for y in GRADE:
-        rs = sorted(ss[i]["n"] - ss[i]["cruz"][str(y)] + sum(pedidos(k) for k in filhos[i]) for i in range(len(ss)) if str(y) in ss[i]["cruz"])
-        if len(rs) < MIN_SESSOES:
+        chave = str(y)
+        cruzaram = [i for i in ordem if chave in ss[i]["cruz"]]
+        if len(cruzaram) < MIN_SESSOES:
             continue
+        totais = {}
+        for i in reversed(ordem):
+            totais[i] = ss[i]["economia"].get(chave, 0.0) + sum(totais[k] for k in filhos[i])
+        rs = sorted(totais[i] - ss[i]["economia_ao_cruzar"][chave] for i in cruzaram)
         suporte = True
-        if y > H_TOK and rs[len(rs) // 4] * kappa * (y - H_TOK) >= K_H * kappa * (piso + y) + SAIDA * O_H + e0 + xpost:
+        if rs[len(rs) // 4] >= K_H * kappa * (piso + y) + SAIDA * O_H + e0 + xpost:
             d, n = y, len(rs)
             break
     if not suporte:
@@ -1212,7 +1254,7 @@ def _carregar_estado(caminho, cli):
     try:
         with open(caminho, encoding="ascii") as f:
             e = json.load(f)
-        return {**novo_estado(cli), **e} if isinstance(e, dict) and e.get("v") == 1 and e.get("cli") == cli else None
+        return {**novo_estado(cli), **e} if isinstance(e, dict) and e.get("v") == VERSAO_STATS and e.get("cli") == cli else None
     except (OSError, ValueError, RecursionError):
         return None
 
@@ -1325,7 +1367,10 @@ def aprender(cli, env, home, nt, prazo_s, orig, trava=None):
     res = ponto_aprendido([rank[n][2] for n in vivos if rank[n][2] is not None])
     arq = j(base, "learned.json")
     atual = _json_dict(arq) or {}
-    novo = {"v": 1, "em": int(agora), **{k: v for k, v in atual.items() if k in ("claude", "codex") and k != cli and isinstance(v, dict)}}
+    if _inteiro_json(atual.get("v")) != VERSAO_APRENDIDO:
+        atual = {}
+    novo = {"v": VERSAO_APRENDIDO, "em": int(agora),
+            **{k: v for k, v in atual.items() if k in ("claude", "codex") and k != cli and isinstance(v, dict)}}
     if res:
         novo[cli] = res
     tmp = "%s.%d.tmp" % (arq, os.getpid())
@@ -1547,7 +1592,7 @@ def handoff_pendente(d, cli, pasta, env):
         try:
             with open(usada, encoding="utf-8", errors="replace") as f:
                 return f.read(), usada, arq, marca
-        except OSError:
+        except Exception:
             desfazer(usada, arq, marca)
             return None
     return None
@@ -1585,6 +1630,22 @@ def _com_aviso(saida, aviso):
     return {**(saida or {}), **(aviso or {})} or None
 
 
+def resumo_da_passagem(texto):
+    """Read only the explicit leading summary. Leave older handoffs and technical detail in context."""
+    texto = texto.removeprefix("\ufeff")
+    if not texto.startswith(SUMMARY_START + "\n"):
+        return ""
+    resumo, fim, detalhe = texto[len(SUMMARY_START) + 1:].partition("\n" + SUMMARY_END)
+    resumo = resumo.strip()
+    if not fim or (detalhe and not detalhe.startswith("\n")):
+        return ""
+    if _u16(resumo) > MAX_HANDOFF_SUMMARY or resumo.count("\n") >= 10:
+        return ""
+    if any(c != "\n" and category(c) in ("Cc", "Cf", "Zl", "Zp") for c in resumo):
+        return ""
+    return resumo
+
+
 def contexto(evento, texto):
     return {"hookSpecificOutput": {"hookEventName": evento, "additionalContext": texto}}
 
@@ -1597,11 +1658,6 @@ def processar(d, cli, env, home, nt):
     env, antigos = aliasar(env)
     cfg = ler_config(env, home, nt)
     texto = " ".join(d["prompt"].lower().split()).lstrip("/") if evento == "UserPromptSubmit" and isinstance(d.get("prompt"), str) else ""
-    if texto == "relay learn":  # learn the whole history now; the answer is the hook's, no model turn
-        t = Textos(escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home)))
-        r = resumo_aprendizado(cfg, cli, env, home, nt, t).replace("sync_relay: ", "sync_relay learn: ", 1)  # labeled as the command's answer, not as a notice
-        # only block+reason is documented to answer without a model turn; suppressOriginalPrompt drops the "Original prompt:" tail that reads as an error
-        return {"decision": "block", "reason": r, **({"suppressOriginalPrompt": True} if cli == "claude" else {})}, None
     pedido = texto in PALAVRAS_HANDOFF
     troca = texto[:6] == "relay " and texto[6:] in MODOS_SESSAO  # `relay off|remind|on`, the whole message
     # SessionStart creates too: it must resolve the folder exactly as the request did, or the handoff is never found
@@ -1623,7 +1679,13 @@ def processar(d, cli, env, home, nt):
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
                                        "permissionDecisionReason": "sync_relay: this session's own handoff file"}}, None
     tipo = tipo_sessao(d, cli, cfg, env, m == "force", ignorar_sub=evento == "SubagentStop")
+    if tipo is False:
+        return None, None
     t = Textos(escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home)))
+    if texto == "relay learn":  # the explicit command is also available when host detection is inconclusive
+        r = resumo_aprendizado(cfg, cli, env, home, nt, t).replace("sync_relay: ", "sync_relay learn: ", 1)
+        # block+reason answers without a model turn; suppressOriginalPrompt drops the "Original prompt:" tail in Claude.
+        return {"decision": "block", "reason": r, **({"suppressOriginalPrompt": True} if cli == "claude" else {})}, None
     aviso = None
     if tipo is None:  # self-check: say it once, never deny; the handoff still works, only the lock stays out
         if m != "off" and avisar_uma_vez(d, pasta):
@@ -1631,8 +1693,6 @@ def processar(d, cli, env, home, nt):
         if evento not in ("UserPromptSubmit", "SessionStart"):
             return aviso, None
         trava = lembra = False
-    elif not tipo:
-        return None, None
     else:
         trava = m in ("enforce", "force")
         lembra = m != "off"
@@ -1643,7 +1703,10 @@ def processar(d, cli, env, home, nt):
     if antigos and evento in ("UserPromptSubmit", "SessionStart") and marcar(pasta, "_alias-%s.flag" % (chave or "nosid")):
         aviso = {"systemMessage": chr(10).join(x for x in ((aviso or {}).get("systemMessage"), t("alias_warn", names=", ".join(antigos))) if x)}
     if evento == "PreToolUse":
-        if not trava or d.get("tool_name") in LIVRES or d.get("tool_name") in cfg["allowed_tools"]:
+        nome = d.get("tool_name")
+        if not trava or (isinstance(nome, str) and (nome in LIVRES or nome in cfg["allowed_tools"])):
+            return None, None
+        if cli == "codex" and d.get("tool_name") == "update_goal" and d.get("tool_input") == {"status": "blocked"}:
             return None, None
         if cli == "claude" and escrita_do_handoff(d, pasta):
             return None, None
@@ -1663,40 +1726,70 @@ def processar(d, cli, env, home, nt):
                         f.write(os.path.basename(arq))
                 except OSError:
                     pass  # no marker: the /clear falls back to the Codex file only
-            partes.append(t("handoff_request", file=arq, max=MAX_HANDOFF, how=t("handoff_how_" + cli)))
+            summary = t("handoff_summary_request", start=SUMMARY_START, end=SUMMARY_END, max=MAX_HANDOFF_SUMMARY)
+            partes.append(t("handoff_request", file=arq, max=MAX_HANDOFF, how=t("handoff_how_" + cli), summary=summary))
         elif pedido:  # no usable folder: say so instead of silence
             aviso = {**(aviso or {}), "systemMessage": t("handoff_dir_unusable")}
         if lembra:
             partes.append(t("reminder"))
         return _com_aviso(contexto(evento, "\n\n".join(partes)) if partes else None, aviso), None
     if evento == "SessionStart":
-        tab = tabela(cfg, t, cli) if lembra else ""
-        pend, mover, bloco = handoff_pendente(d, cli, pasta, env), None, ""
-        if pend:  # the handoff first: it is never cut for the table (over 10k Claude Code delivers a path and a preview)
-            texto, usada, arq, marca = pend
+        menu = ""
+        if lembra:
+            menu = t("decision_menu_codex") if cli == "codex" else t("decision_menu", tool="AskUserQuestion")
+        pend = handoff_pendente(d, cli, pasta, env)
+        mover = pend[1:] if pend else None
+        try:
+            bloco, cortado, fallback, resumo = "", False, "", ""
+            if pend:
+                texto, usada, _, _ = pend
+                resumo = resumo_da_passagem(texto)
+                if not resumo and texto.strip():
+                    fallback = t("handoff_summary_fallback", max=MAX_HANDOFF_SUMMARY)
+                bloco = t("handoff_injected", file=usada) + texto
+                cortado = _u16(bloco) > LIMITE_CONTEXTO
+                if cortado:  # one full path leaves more room for the preview
+                    bloco = t("handoff_cut", file=usada).lstrip("\n")
+            sobra = LIMITE_CONTEXTO - _u16(bloco)
+            if sobra < 0:
+                raise ValueError("Handoff reference exceeds the context limit")
+            custo_menu = _u16(menu) + 2 if menu else 0
+            if custo_menu > sobra:
+                menu, custo_menu = "", 0
+            sobra -= custo_menu
+            custo_fallback = _u16(fallback) + 2 if fallback else 0
+            if custo_fallback > sobra:
+                fallback, custo_fallback = "", 0
+            sobra -= custo_fallback
+            if cortado:
+                previa = _cortar(texto, sobra - 2)
+                if previa:
+                    bloco = previa + "\n\n" + bloco
+                    sobra -= _u16(previa) + 2
             try:
-                cab = t("handoff_injected", file=usada)
-                fim = t("handoff_cut", file=usada)
-                resto = LIMITE_CONTEXTO - _u16(cab)
-                if _u16(texto) > resto:
-                    texto = _cortar(texto, resto - _u16(fim)) + fim
-                bloco = cab + texto
-            except Exception:  # claimed but nothing will be printed: give it back, fail open
-                desfazer(usada, arq, marca)
-                return None, None
-            mover = (usada, arq, marca)
-        sobra = LIMITE_CONTEXTO - _u16(bloco) - (2 if bloco else 0)  # the routing table gets what is left
-        if _u16(tab) > sobra:
-            corte = t("routing_cut")
-            n = sobra - _u16(corte) - 1
-            tab = (_cortar(tab, n).rpartition("\n")[0] + "\n" + corte).lstrip("\n") if n >= 0 else ""
-        partes = [x for x in (tab, bloco) if x]
-        if trava:  # for the USER only (systemMessage): the model is never told how to turn the lock off
-            ign = padroes_ignorados(cfg["read_commands"]) if cfg["allow_reads"] else []
-            extra = [t("lock_hint")] + ([t("pattern_ignored", pats=", ".join("`%s`" % p for p in ign))] if ign else [])
-            extra.append(aviso_do_repo(d, pasta, cli, env, t))
-            aviso = {"systemMessage": chr(10).join(x for x in [(aviso or {}).get("systemMessage")] + extra if x)}
-        return _com_aviso(contexto(evento, "\n\n".join(partes)) if partes else None, aviso), mover
+                tab = tabela(cfg, t, cli) if lembra else ""
+                tab.encode("utf-8")  # a malformed config string must not reach the host or break the handoff
+                sobra -= 2 if bloco else 0
+                if _u16(tab) > sobra:
+                    corte = t("routing_cut")
+                    n = sobra - _u16(corte) - 1
+                    tab = (_cortar(tab, n).rpartition("\n")[0] + "\n" + corte).lstrip("\n") if n >= 0 else ""
+            except UnicodeError:
+                tab = ""
+            partes = [x for x in (menu, tab, fallback, bloco) if x]
+            if trava:  # for the USER only (systemMessage): the model is never told how to turn the lock off
+                ign = padroes_ignorados(cfg["read_commands"]) if cfg["allow_reads"] else []
+                extra = [t("lock_hint")] + ([t("pattern_ignored", pats=", ".join("`%s`" % p for p in ign))] if ign else [])
+                extra.append(aviso_do_repo(d, pasta, cli, env, t))
+                aviso = {"systemMessage": chr(10).join(x for x in [(aviso or {}).get("systemMessage")] + extra if x)}
+            if resumo:
+                aviso = {**(aviso or {}), "systemMessage": "\n".join(x for x in (
+                    t("handoff_summary_title"), resumo, (aviso or {}).get("systemMessage")) if x)}
+            return _com_aviso(contexto(evento, "\n\n".join(partes)) if partes else None, aviso), mover
+        except Exception:  # claimed but nothing will be printed: give it back, fail open
+            if mover:
+                desfazer(*mover)
+            return None, None
     # a subagent still running (Claude Stop input `background_tasks`): its report would land in the new session out of
     # context, so warn at the turn that brings it; shells never hold the warning (a server may never end)
     tarefas = d.get("background_tasks") if isinstance(d.get("background_tasks"), list) else []
@@ -1723,10 +1816,11 @@ def processar(d, cli, env, home, nt):
 
 
 def main():
+    env, _ = aliasar(os.environ)
     if len(sys.argv) > 1 and sys.argv[1] == "learn":
-        return aprender_no_terminal(sys.argv[2:], os.environ, str(Path.home()), os.name == "nt")
+        return aprender_no_terminal(sys.argv[2:], env, str(Path.home()), os.name == "nt")
     if len(sys.argv) > 2 and sys.argv[1] == "learn-bg":
-        return aprender_em_segundo_plano(sys.argv[2], os.environ, str(Path.home()), os.name == "nt", sys.argv[3] if len(sys.argv) > 3 else "")
+        return aprender_em_segundo_plano(sys.argv[2], env, str(Path.home()), os.name == "nt", sys.argv[3] if len(sys.argv) > 3 else "")
     cli = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("claude", "codex") else "claude"
     try:  # a hook never takes the session down
         # utf-8-sig: Windows PowerShell 5.1 pipes stdin with a BOM when $OutputEncoding is UTF-8
@@ -1744,7 +1838,7 @@ def main():
         if devolver:  # claimed but not delivered: give it back for the next session
             desfazer(*devolver)
     try:  # the answer is out: now learn a little more of the history; any error is dropped
-        aprender_no_inicio(d, cli, os.environ, str(Path.home()), os.name == "nt")
+        aprender_no_inicio(d, cli, env, str(Path.home()), os.name == "nt")
     except Exception:
         pass
 

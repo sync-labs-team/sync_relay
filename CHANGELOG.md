@@ -2,6 +2,12 @@
 
 ## 0.3.0 (not published)
 
+The plugin and its bundled marketplace use `sync_relay`. Install the local checkout as `sync_relay@sync_relay`. Claude Code accepts the underscore locally, while strict validation and Claude.ai marketplace sync require kebab-case.
+
+Upgrading from 0.2.1 requires replacing the old `sync-relay@sync-labs` or `sync-relay@sync-relay` installation. See the [migration and Codex cutover steps](docs/faq.md#how-do-i-upgrade-from-021).
+
+Legacy config migration publishes a complete copy only when the new path is free. On POSIX filesystems without hard-link support, or when copying fails for another reason, the core reads `synclabs-relay/config.json` for that invocation if the new file is absent. It retries on later reads. Remove the legacy file only after confirming that `sync_relay/config.json` contains the copied settings.
+
 Switch point learned per person
 - `D` (growth above the floor where switching pays) is learned from your own transcripts, per CLI, instead of the fixed 150,000. It is the smallest growth, in steps of 10,000, where 3 of 4 sessions that reached it (25th percentile) still made enough responses to pay for the switch. There is no minimum or maximum of its own: the only cap is the one before auto-compaction, `0.8 x (C - floor)`.
 - The cost of a switch is measured, not assumed: the floor and the opening cost come from each session's first response (any CLI, never from files), the savings from your cache hit and miss rate, and the cost of the first turns after a handoff from the sessions that continued another one (tokens in the first 5 responses against that session's own rhythm). Prices come from the providers' pages (checked 20 Nov 2026), in `docs/how-it-works.md`.
@@ -19,7 +25,13 @@ Language follows the CLI, Spanish, and an intro that teaches
 - Spanish (`es`) in the core messages (`messages/es.json`) and in the mod (the word for a handoff is `relevo`); the system locale `es*` or `Spanish_*` now picks it too.
 - The first-install intro of the mod is four short lines: `The main session only delegates to subagents.`, then `/relay`, `/relay auto` and `/relay status` in one sentence each (English, Portuguese and Spanish). It still shows once, with `Got it` / `Entendi` / `Entendido` and the auto switch button (`Turn auto on` or `Turn auto off`).
 
-Tests: 191 for the hooks and script, 219 for the mod.
+Windows verification: 197 Python tests passed and one was skipped. All 219 mod tests passed.
+
+### Shared catalog release order
+
+1. After release approval, publish the verified source commit in `Sync-Labs-team/sync_relay`. Confirm that the full release commit SHA resolves in the source remote and that both manifests at that commit declare `sync_relay` version 0.3.0.
+2. Pin the `sync_relay` entry's Git-backed `source.sha` to that exact full commit SHA in both shared `sync-labs` catalog manifests. Test the pinned catalog in clean Codex and Claude Code profiles. Confirm that `sync_relay@sync-labs` installs the same package as the verified release commit. [Codex marketplace sources](https://developers.openai.com/plugins/build/plugins#build-a-local-plugin-marketplace) · [Claude Code marketplace sources](https://code.claude.com/docs/en/plugin-marketplaces#choose-a-plugin-source)
+3. Publish the pinned catalog after approval. Advertise `sync_relay@sync-labs` only after checking that the published catalog resolves to the same verified SHA. Until then, the documented installation is `sync_relay@sync_relay` from a local checkout.
 
 ## 0.2.1
 
@@ -56,7 +68,7 @@ Upgrading from 0.1.x
 1. Remove the old plugins: `claude plugin uninstall synclabs-relay-band@synclabs-relay`, then `claude plugin uninstall synclabs-relay@synclabs-relay`, then `claude plugin marketplace remove synclabs-relay`. On Codex: `codex plugin remove synclabs-relay@synclabs-relay` and `codex plugin marketplace remove synclabs-relay`.
 2. Install the new one: `claude plugin marketplace add Sync-Labs-team/sync_relay` and `claude plugin install sync_relay@sync_relay` (Codex: `codex plugin marketplace add Sync-Labs-team/sync_relay`, `codex plugin add sync_relay@sync_relay`; approve the hooks again in `/hooks`). Restart the CLI.
 3. Rename any `SYNCLABS_RELAY_*` variable you set to the `SYNC_RELAY_*` name above.
-4. Your config is copied on first use. Delete the old `synclabs-relay` folders when you like. The remembered `/relay auto` and `/relay button` choices are stored per plugin name and may start from the defaults again.
+4. The plugin attempts to copy your config on first use. Remove the old `synclabs-relay/config.json` only after confirming the copy in `sync_relay/config.json`. Old handoffs stay in their original folder. The remembered `/relay auto` and `/relay button` choices are stored per plugin name and may start from the defaults again.
 
 
 ## 0.1.2

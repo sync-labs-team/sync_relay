@@ -8,30 +8,35 @@ Mantiene la sesión principal solo en la orquestación, envía el trabajo a suba
 
 ## Instalación
 
+Ejecuta los comandos desde la raíz de este checkout.
+
+Si vienes de la versión 0.2.1, sigue primero los [pasos de migración](docs/faq.md#how-do-i-upgrade-from-021), en especial si Codex ya ejecuta el hook independiente de setup.
+
 Claude Code:
 
 ```sh
-claude plugin marketplace add sync-labs-team/plugins
-claude plugin install sync-relay@sync-labs
+claude plugin marketplace add ./
+claude plugin install sync_relay@sync_relay
 ```
 
 Codex (sin probar en una sesión real, ver [CLI compatibles](#cli-compatibles)):
 
 ```sh
-codex plugin marketplace add sync-labs-team/plugins
-codex plugin add sync-relay@sync-labs
+codex plugin marketplace add .
+codex plugin add sync_relay@sync_relay
 ```
 
-Necesita Python 3.9 o superior como `python3`. En Claude Code el mismo plugin también añade el comando `/relay`, un botón y una línea de estado. Actualización, desinstalación y problemas frecuentes: [docs/faq.md](docs/faq.md) (en inglés).
+Necesita Python 3.9 o superior como `python3` en el PATH. En Claude Code añade el comando `/relay`, un botón y una línea de estado. En Codex, revisa y aprueba los hooks en `/hooks`.
+
+Claude Code acepta `sync_relay` desde un catálogo local. La advertencia del nombre hace fallar `claude plugin validate --strict`, y la sincronización de catálogos de Claude.ai exige guiones. Consulta el [FAQ](docs/faq.md) para actualizar o desinstalar el plugin.
 
 ## Puntos clave
 
 - La sesión principal solo orquesta: lectura, búsqueda, shell, escritura, web y MCP van a un subagente, según una tabla de delegación que puedes editar. `claude -p` y `codex exec` nunca se bloquean.
 - Una palabra, `relay`, guarda el estado del trabajo en un archivo, y la siguiente sesión en la misma carpeta empieza con él. El archivo incluye tu `/goal`, las tareas programadas y el trabajo en segundo plano, que `/clear` borraría o dejaría suelto.
-- El punto de cambio automático sigue la ventana del modelo: 180k tokens con una ventana de 1M de Claude, 166k con 200K, 102k con un límite de 120k de Codex (primera respuesta en 30k tokens). Regla: [docs/how-it-works.md](docs/how-it-works.md).
+- El plugin aprende el punto de cambio del historial local y lo limita antes de la compactación automática cuando conoce su umbral. El cálculo de costes y sus supuestos están en [docs/how-it-works.md](docs/how-it-works.md).
 - El hook cuesta unos 196 ms por llamada en Windows con el atajo `python3` de la Microsoft Store, y unos 26 ms de intérprete con el Python de python.org.
-- 0 llamadas de red. Todo queda en tu perfil de usuario. El texto del relevo está limitado a 9.000 caracteres.
-- 120 pruebas de los hooks y del script, 189 del mod de Claude Code.
+- El plugin no hace llamadas de red. Los relevos quedan en tu perfil de usuario y tienen hasta 9.000 caracteres. El plugin borra sus propios relevos de la carpeta predeterminada después de siete días.
 
 ## Inicio rápido
 
@@ -56,14 +61,14 @@ En Claude Code, `/relay` hace los pasos 2 y 3 por ti, y `/relay auto` los hace s
 | `relay` | El mensaje completo. Igual que `/relay`, y es la forma de hacerlo en Codex (luego `/new`) o en Claude Code sin el mod. |
 | `relay off`, `relay remind`, `relay on` | El mensaje completo (mayúsculas no importan, vale un `/` al inicio). Igual que los tres comandos de arriba; es la forma sin el mod y en Codex. Viene de tu mensaje, nunca de una llamada a herramienta; un prompt programado (`/loop`) no se distingue de uno que escribes tú. |
 
-Cualquier otro argumento muestra el uso. La línea de estado, junto a la tuya, se ve así: `sync-relay: auto off · 45k of 150k` (o `measuring`, `switching…`).
+Cualquier otro argumento muestra el uso. La línea de estado, junto a la tuya, se ve así: `sync_relay: auto off · 45k of 150k` (o `measuring`, `switching…`).
 
 ## CLI compatibles
 
 | CLI | Estado |
 |---|---|
-| Claude Code 2.1.323 o superior | Probado en Windows, versiones 2.1.328 y 2.1.329. Hooks y mod. |
-| Codex CLI 0.170.0 | Se instala, y el hook se ejecutó directamente, sin modelo. Sin probar en una sesión real. Solo los hooks (el mod se ignora). Aprueba los hooks en `/hooks`. |
+| Claude Code 2.1.323 o superior | Instalación local y pruebas del mod verificadas en Windows con la versión 2.1.330. |
+| Codex CLI 0.171.0 | Instalación local y pruebas directas del hook verificadas en Windows. Queda pendiente la prueba en una sesión real de Codex. |
 | macOS y Linux | Sin probar. |
 
 ## Configuración

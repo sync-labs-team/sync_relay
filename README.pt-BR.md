@@ -8,30 +8,35 @@ Mantém a sessão principal só na orquestração, manda o trabalho para subagen
 
 ## Instalação
 
+Rode os comandos na raiz deste checkout.
+
+Se estiver vindo da 0.2.1, siga primeiro a [migração](docs/faq.md#how-do-i-upgrade-from-021), principalmente se o Codex já roda o hook do setup.
+
 Claude Code:
 
 ```sh
-claude plugin marketplace add sync-labs-team/plugins
-claude plugin install sync-relay@sync-labs
+claude plugin marketplace add ./
+claude plugin install sync_relay@sync_relay
 ```
 
 Codex (não testado numa sessão real, veja [CLIs suportadas](#clis-suportadas)):
 
 ```sh
-codex plugin marketplace add sync-labs-team/plugins
-codex plugin add sync-relay@sync-labs
+codex plugin marketplace add .
+codex plugin add sync_relay@sync_relay
 ```
 
-Precisa de Python 3.9 ou mais novo como `python3`. No Claude Code o mesmo plugin também acrescenta o comando `/relay`, um botão e uma linha de estado. Atualização, remoção e problemas comuns: [docs/faq.md](docs/faq.md) (em inglês).
+Requer Python 3.9 ou mais novo como `python3` no PATH. No Claude Code, o plugin acrescenta o comando `/relay`, um botão e uma linha de estado. No Codex, revise e aprove os ganchos do plugin em `/hooks`.
+
+O Claude Code aceita `sync_relay` de um catálogo local. O aviso de nome faz `claude plugin validate --strict` falhar, e a sincronização de catálogos pelo Claude.ai exige hífen. Veja como remover e atualizar no [FAQ](docs/faq.md) (em inglês).
 
 ## Destaques
 
 - A sessão principal só orquestra: leitura, busca, shell, escrita, web e MCP vão para um subagente, conforme uma tabela de delegação que você pode editar. `claude -p` e `codex exec` nunca são bloqueados.
 - Uma palavra, `relay`, grava o estado do trabalho num arquivo, e a próxima sessão na mesma pasta começa com ele. O arquivo leva o seu `/goal`, as tarefas agendadas e o trabalho em segundo plano, que o `/clear` apagaria ou deixaria solto.
-- O ponto de troca automático segue a janela do modelo: 180k tokens numa janela de 1M do Claude, 166k em 200K, 102k num limite de 120k do Codex (primeira resposta em 30k tokens). Regra: [docs/how-it-works.md](docs/how-it-works.md).
+- O plugin aprende o ponto de troca com o histórico local e limita esse ponto antes da compactação automática quando o limite é conhecido. O cálculo de custo e suas premissas estão em [docs/how-it-works.md](docs/how-it-works.md).
 - O gancho custa cerca de 196 ms por chamada no Windows com o atalho `python3` da Microsoft Store, e cerca de 26 ms de interpretador com o Python do python.org.
-- 0 chamadas de rede. Tudo fica no seu perfil de usuário. O texto da passagem é limitado a 9.000 caracteres.
-- 120 testes dos ganchos e do script, 189 do mod do Claude Code.
+- O plugin não faz chamadas de rede. As passagens ficam no seu perfil de usuário e têm até 9.000 caracteres. O plugin apaga suas próprias passagens na pasta padrão após sete dias.
 
 ## Início rápido
 
@@ -56,19 +61,21 @@ No Claude Code, `/relay` faz os passos 2 e 3 por você, e `/relay auto` faz sozi
 | `relay` | A mensagem inteira. Igual a `/relay`, e é o jeito no Codex (depois `/new`) ou no Claude Code sem o mod. |
 | `relay off`, `relay remind`, `relay on` | A mensagem inteira (maiúsculas não importam, `/` no começo vale). Igual aos três comandos acima; é o jeito sem o mod e no Codex. Vem da sua mensagem, nunca de uma chamada de ferramenta; um prompt agendado (`/loop`) não se distingue de um digitado por você. |
 
-Qualquer outro argumento mostra o uso. A linha de estado, ao lado da sua, fica assim: `sync-relay: auto desligado · 45k de 150k` (ou `medindo`, `trocando…`).
+Qualquer outro argumento mostra o uso. A linha de estado, ao lado da sua, fica assim: `sync_relay: auto desligado · 45k de 150k` (ou `medindo`, `trocando…`).
 
 ## CLIs suportadas
 
 | CLI | Situação |
 |---|---|
-| Claude Code 2.1.323 ou mais novo | Testado no Windows, versões 2.1.328 e 2.1.329. Ganchos e mod. |
-| Codex CLI 0.170.0 | Instala, e o gancho foi rodado direto, sem modelo. Não testado numa sessão real. Só os ganchos (o mod é ignorado). Aprove os ganchos em `/hooks`. |
+| Claude Code 2.1.323 ou mais novo | Instalação local e testes do mod conferidos no Windows com a versão 2.1.330. |
+| Codex CLI 0.171.0 | Instalação local e testes diretos do gancho conferidos no Windows. Falta testar em uma sessão real do Codex. |
 | macOS e Linux | Não testados. |
 
 ## Configuração
 
 Um arquivo JSON para as duas CLIs: `%APPDATA%\sync_relay\config.json` no Windows, `~/.config/sync_relay/config.json` nos outros. Toda chave é opcional. Todas as chaves, padrões e variáveis de ambiente: [docs/configuration.md](docs/configuration.md) (em inglês).
+
+Para receber lembretes a partir de 150.000 tokens acima do piso da sessão, use `{"mode":"remind","threshold_tokens":150000}`.
 
 | Chave | Padrão | O que faz |
 |---|---|---|
@@ -103,6 +110,11 @@ flowchart LR
 5. A troca espera os subagentes que ainda não reportaram.
 
 Regras, privacidade e medições: [docs/how-it-works.md](docs/how-it-works.md) (em inglês).
+
+## Projetos relacionados
+
+- O [Workflow Orchestration](https://github.com/barkain/claude-code-workflow-orchestration) divide o trabalho em tarefas e delega a agentes especializados. O [claude-ctrl](https://github.com/juanandresgs/claude-ctrl) é um projeto arquivado de regras de fluxo no Claude Code.
+- O [auto-handoff](https://github.com/obie/auto-handoff) grava a passagem quando a sessão fica ociosa. O [Pass the Baton](https://github.com/not-modest/passthebaton) escreve e testa documentos de passagem. O sync_relay combina a trava de delegação com um ponto de troca aprendido do histórico local. As medições acima são do sync_relay.
 
 ## Contribuição
 
