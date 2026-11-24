@@ -294,18 +294,50 @@ class GanchosDoCodex(Limpo):  # item 7: T6 measured only PLUGIN_ROOT and PLUGIN_
                 self.assertEqual(rc, 0)
                 context = ctx(json.loads(out))
                 self.assertIn(f"call {tool}", context)
-                self.assertIn("material decision", context)
+                self.assertIn("decisions that depend on the user", context)
+                self.assertIn("optional technical, preference or implementation choices", context)
+                self.assertIn("prioritize the native menu", context)
+                self.assertIn("Proceed directly with authorized actions and delegated decisions", context)
+                self.assertIn("Keep required confirmation explicit", context)
+                self.assertIn("Never use the menu in place of CLI approval controls", context)
                 self.assertIn("ask in chat", context)
                 self.assertIn("never answer for the user or infer approval", context)
                 if host == "codex":
-                    self.assertIn("only the user can make", context)
                     self.assertIn("Wait for the choice before dependent work", context)
                     self.assertIn("Default", context)
                     self.assertIn("use a plain-text question when an explicit answer is required", context)
-                    self.assertIn("if there is no genuine recommendation, leave all labels neutral", context)
+                    self.assertIn("optional questions only if the answer materially improves the result", context)
+                    self.assertIn("If there is no genuine recommendation, leave all labels neutral", context)
                     self.assertIn("do not switch to chat solely for that reason", context)
                 else:
                     self.assertNotIn("leave all labels neutral", context)
+
+    def test_native_decision_guidance_in_other_languages(self):
+        for lang, shared, codex in (
+            ("pt-BR", ("decisões que dependem do usuário", "escolhas opcionais técnicas, de preferência ou de implementação",
+                       "priorize o menu nativo", "Siga direto com ações autorizadas e decisões delegadas",
+                       "Mantenha explícita a confirmação obrigatória", "Nunca use o menu no lugar dos controles de aprovação do CLI",
+                       "pergunte no chat", "Aguarde a escolha", "nem presuma aprovação"),
+             ("Default", "pergunte em texto se a resposta explícita for obrigatória",
+              "pergunte opcionalmente só se a resposta melhorar materialmente o resultado", "rótulos neutros", "sem passar ao chat por isso")),
+            ("es", ("decisiones que dependan del usuario", "elecciones opcionales técnicas, de preferencia o de implementación",
+                    "prioriza el menú nativo", "Sigue con acciones autorizadas y decisiones delegadas",
+                    "Mantén explícita la confirmación obligatoria", "Nunca uses el menú en lugar de los controles de aprobación del CLI",
+                    "pregunta en el chat", "Espera la elección", "ni des por hecha su aprobación"),
+             ("Default", "pregunta en texto si se exige una respuesta explícita",
+              "pregunta opcionalmente solo si la respuesta mejora materialmente el resultado", "etiquetas neutrales", "sin pasar al chat por eso")),
+        ):
+            for host, tool in (("claude", "AskUserQuestion"), ("codex", "request_user_input")):
+                with self.subTest(lang=lang, host=host):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        start = {**SS, "transcript_path": rollout(tmp, "codex-tui")}
+                        context = ctx(rodar(host, start, CLI, {"lang": lang}))
+                    self.assertIn(tool, context)
+                    for fragment in shared + (codex if host == "codex" else ()):
+                        self.assertIn(fragment, context)
+                    if host == "claude":
+                        for fragment in codex:
+                            self.assertNotIn(fragment, context)
 
 
 class Trava(Limpo):  # scenarios 1-3
@@ -937,24 +969,26 @@ class Passagem(Limpo):
 
     def test_menu_e_passagem_no_limite_de_contexto(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for cli, tool in (("claude", "AskUserQuestion"), ("codex", "request_user_input")):
-                for glyph in ("x", "\U0001F600"):
-                    with self.subTest(cli=cli, glyph=glyph):
-                        body = glyph * 8000
-                        arq = self.escreve(body)
-                        start = {**SS, "transcript_path": rollout(tmp, "codex-tui")}
-                        c = ctx(rodar(cli, start, CLI, {"lang": "en"}))
-                        self.assertLessEqual(len(c.encode("utf-16-le")) // 2, 9000)
-                        self.assertFalse(arq.exists())
-                        used, = HD.glob("*.usada.md")
-                        self.assertEqual(used.read_text("utf-8"), body)
-                        used.unlink()
-                        self.assertTrue(f"call {tool}" in c, "SessionStart lost the decision instruction")
-                        if glyph == "x":
-                            self.assertTrue(c.endswith(body), "Handoff should fit without clipping")
-                        else:
-                            self.assertIn(f"[handoff cut] Full text in file {used}", c)
-                            self.assertGreater(len(c), 4000)
+            for lang, messages in (("en", EN), ("pt-BR", PT), ("es", ES)):
+                for cli, tool in (("claude", "AskUserQuestion"), ("codex", "request_user_input")):
+                    for glyph in ("x", "\U0001F600"):
+                        with self.subTest(lang=lang, cli=cli, glyph=glyph):
+                            body = glyph * 8000
+                            arq = self.escreve(body)
+                            start = {**SS, "transcript_path": rollout(tmp, "codex-tui")}
+                            c = ctx(rodar(cli, start, CLI, {"lang": lang}))
+                            self.assertLessEqual(len(c.encode("utf-16-le")) // 2, 9000)
+                            self.assertFalse(arq.exists())
+                            used, = HD.glob("*.usada.md")
+                            self.assertEqual(used.read_text("utf-8"), body)
+                            used.unlink()
+                            menu = messages["decision_menu_codex"] if cli == "codex" else messages["decision_menu"].format(tool=tool)
+                            self.assertIn(menu, c, "SessionStart lost the decision instruction")
+                            if glyph == "x":
+                                self.assertTrue(c.endswith(body), "Handoff should fit without clipping")
+                            else:
+                                self.assertIn(messages["handoff_cut"].format(file=used).strip(), c)
+                                self.assertGreater(len(c), 4000)
 
     def test_passagem_com_caminho_longo(self):
         from unittest import mock
