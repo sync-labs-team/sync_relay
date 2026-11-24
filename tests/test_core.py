@@ -599,6 +599,32 @@ class Lembrete(Limpo):
         self.assertIn("subagent", ctx(rodar("claude", {**UPS, "prompt": "relay"}, CLI, {"lang": "en"})))
         self.assertIn("subagente", ctx(rodar("claude", {**UPS, "prompt": "relay"}, CLI, {"lang": "pt-BR"})))
 
+    def test_pedido_preserva_ids_tecnicos_sem_segredos(self):
+        casos = {
+            "en": ("copy relevant non-secret codes and IDs exactly", "after the summary",
+                   "with a brief label explaining what each refers to",
+                   "wrap the identifiers in backticks", "keep the literal codes and ids out of the summary",
+                   "omit credentials, tokens, keys and personal data from the entire handoff",
+                   "even when quoting the request or logs"),
+            "pt-BR": ("copie exatamente os códigos e IDs relevantes que não sejam sigilosos", "depois do resumo",
+                      "indique a que cada um se refere",
+                      "coloque os identificadores entre crases", "deixe os códigos e ids literais fora do resumo",
+                      "omita credenciais, tokens, chaves e dados pessoais de toda a passagem",
+                      "inclusive ao citar o pedido ou os logs"),
+            "es": ("copia exactamente los códigos e ID pertinentes que no sean secretos", "después del resumen",
+                   "indica a qué se refiere cada uno",
+                   "pon los identificadores entre acentos graves", "deja los códigos e id literales fuera del resumen",
+                   "omite credenciales, tokens, claves y datos personales de todo el relevo",
+                   "incluso al citar la petición o los registros"),
+        }
+        codex = rollout(str(SB), "codex-tui")
+        for cli in ("claude", "codex"):
+            for lang, trechos in casos.items():
+                with self.subTest(cli=cli, lang=lang):
+                    pedido = ctx(rodar(cli, {**UPS, "prompt": "relay", "transcript_path": codex}, CLI, {"lang": lang}))
+                    for trecho in trechos:
+                        self.assertTrue(trecho.lower() in pedido.lower(), (cli, lang, trecho))
+
 
 class SessionStartTabela(Limpo):  # scenario 6
     def test_tabela_da_config(self):
@@ -661,7 +687,8 @@ class Passagem(Limpo):
 
     def test_resumo_visivel_em_ambos_os_clis_sem_perder_detalhe(self):
         resumo = "- Status: migration checked\n- In progress: smoke test\n- Pending: sign-off\n- Next: inspect logs"
-        body = "<!-- sync-relay-summary -->\n" + resumo + "\n<!-- /sync-relay-summary -->\n\nTechnical detail: logs/run.json"
+        detalhe = "Synthetic run code: MXC-QA-042; issue ID: DEMO-36"
+        body = "<!-- sync-relay-summary -->\n" + resumo + "\n<!-- /sync-relay-summary -->\n\n" + detalhe
         with tempfile.TemporaryDirectory() as tmp:
             for cli in ("claude", "codex"):
                 with self.subTest(cli=cli):
@@ -678,7 +705,8 @@ class Passagem(Limpo):
                     self.assertIn("Handoff summary", out["systemMessage"])
                     self.assertIn(resumo, out["systemMessage"])
                     self.assertNotIn("Blockers:", out["systemMessage"])
-                    self.assertNotIn("logs/run.json", out["systemMessage"])
+                    self.assertNotIn("MXC-QA-042", out["systemMessage"])
+                    self.assertNotIn("DEMO-36", out["systemMessage"])
                     self.assertIn("relay off", out["systemMessage"])
                     self.assertTrue(ctx(out).endswith(body))
                     self.assertFalse(Path(arq).exists())
@@ -690,6 +718,24 @@ class Passagem(Limpo):
         self.assertIn("first reply", ctx(r))
         self.assertIn("Omit unknowns", ctx(r))
         self.assertTrue(ctx(r).endswith("Technical detail only"))
+
+    def test_resumo_visivel_oculta_codigo_tecnico_repetido(self):
+        codigo = "MXC-QA-042"
+        body = (
+            f"<!-- sync-relay-summary -->\n- Status: checks passed for `{codigo}`.\n"
+            f"- Next: inspect {codigo}.\n- Pending: review DEMO-36.\n"
+            f"<!-- /sync-relay-summary -->\n\nTechnical run code: `{codigo}`"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for cli in ("claude", "codex"):
+                with self.subTest(cli=cli):
+                    self.escreve(body)
+                    out = rodar(cli, {**SS, "transcript_path": rollout(tmp, "codex-tui")}, CLI)
+                    visible = out["systemMessage"]
+                    self.assertNotIn(codigo, visible)
+                    self.assertIn("Status: checks passed", visible)
+                    self.assertIn("Pending: review DEMO-36.", visible)
+                    self.assertTrue(ctx(out).endswith(body))
 
     def test_resumo_visivel_rejeita_controles_do_terminal(self):
         for invalido in ("\x1b[31mcheck logs", "left\u202eright", "\n".join(["- line"] * 11), "x" * 1201):

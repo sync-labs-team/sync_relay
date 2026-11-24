@@ -1643,7 +1643,14 @@ def resumo_da_passagem(texto):
         return ""
     if any(c != "\n" and category(c) in ("Cc", "Cf", "Zl", "Zp") for c in resumo):
         return ""
-    return resumo
+    # The writer labels IDs in the detail. Mask duplicated code-shaped tokens only in the visible copy.
+    def ocultar_codigo(m):
+        codigo = m[1]
+        if any(c.isdigit() for c in codigo) and f"`{codigo}`" in detalhe:
+            return "…"
+        return m[0]
+
+    return re.sub(r"(?<![\w-])`?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`?(?![\w-])", ocultar_codigo, resumo)
 
 
 def contexto(evento, texto):
