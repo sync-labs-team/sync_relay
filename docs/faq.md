@@ -16,14 +16,14 @@ Local installation and hook replay were verified on Codex 0.172.0 on Windows in 
 
 ## Can I install `sync_relay` from a local checkout?
 
-The bundled marketplace and plugin are both named `sync_relay`. From the checkout root, add the marketplace with `claude plugin marketplace add ./` or `codex plugin marketplace add .`, then install `sync_relay@sync_relay`. Claude Code accepts the underscore locally. Claude.ai marketplace sync requires kebab-case, and `claude plugin validate --strict` treats the naming warning as an error.
+From the checkout root, add the marketplace with `claude plugin marketplace add ./` or `codex plugin marketplace add .`, then install `sync-relay@sync-relay` in Claude Code (kebab-case, required by strict validation and Claude.ai marketplace sync) or `sync_relay@sync_relay` in Codex.
 
 ## How do I turn it off?
 
 - One session, no restart: type `/relay off` (Claude Code with the mod), or the whole message `relay off` (any setup, Codex too). `relay remind` keeps only the reminder, `relay on` brings the lock back. It lasts for that open session only and survives `/clear`.
 - One session, from outside: start the CLI with `SYNC_RELAY_MODE=off`.
 - For good: `"mode": "off"` (or `"remind"`) in the config file.
-- Remove it from the bundled marketplace with `claude plugin uninstall sync_relay@sync_relay` or `codex plugin remove sync_relay@sync_relay`.
+- Remove it from the bundled marketplace with `claude plugin uninstall sync-relay@sync-relay` or `codex plugin remove sync_relay@sync_relay`.
 
 It is one plugin now: a single uninstall removes the hooks and the mod.
 
@@ -40,7 +40,7 @@ Version 0.3.0 has a new plugin ID. Plan the switch between sessions so you can c
    | Bundled 0.2.1 catalog | `sync-relay@sync-relay` | `claude plugin uninstall sync-relay@sync-relay --keep-data` | `codex plugin remove sync-relay@sync-relay` |
 
    To keep the old installation available while disabled, use `claude plugin disable` with the exact old selector and scope. In Codex, set `enabled = false` in the corresponding `[plugins."sync-relay@sync-labs"]` or `[plugins."sync-relay@sync-relay"]` table in that profile's `config.toml`.
-3. Choose one 0.3.0 selector per CLI. For a local checkout, use `sync_relay@sync_relay` with the [README install commands](../README.md#install). Use `sync_relay@sync-labs` only after the [shared catalog has been published and verified](../CHANGELOG.md#shared-catalog-release-order).
+3. Choose one 0.3.0 selector per CLI. For a local checkout, use `sync-relay@sync-relay` (Claude Code) or `sync_relay@sync_relay` (Codex) with the [README install commands](../README.md#install). Use `sync_relay@sync-labs` only after the [shared catalog has been published and verified](../CHANGELOG.md#shared-catalog-release-order).
 4. In Codex, keep the standalone setup hook in place until you approve the new plugin hooks in `/hooks` in the target profile. After approval and before sending a prompt, exit the CLI. Remove only the four handlers in that profile's `hooks.json` that run `setup/ops/orquestrador.py codex` under `PreToolUse`, `UserPromptSubmit`, `SessionStart` and `Stop`. Keep RTK and other handlers. Restart and confirm that Relay shows one reminder and blocks a work tool once. If the new hook fails, disable the new plugin before restoring the backup and re-enabling the prior setup.
 
 The config and handoff paths stay the same across the ID change. Claude's saved `/relay auto` and `/relay button` settings may start from their defaults under the new ID.

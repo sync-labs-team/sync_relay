@@ -16,7 +16,7 @@ Claude Code:
 
 ```sh
 claude plugin marketplace add ./
-claude plugin install sync_relay@sync_relay
+claude plugin install sync-relay@sync-relay
 ```
 
 Codex (falta validar este candidato por completo no TUI ao vivo, veja [CLIs suportadas](#clis-suportadas)):

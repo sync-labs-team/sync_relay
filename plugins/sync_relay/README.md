@@ -8,7 +8,7 @@ If you already use 0.2.1, follow the [migration steps](../../docs/faq.md#how-do-
 
 ```sh
 claude plugin marketplace add ./
-claude plugin install sync_relay@sync_relay
+claude plugin install sync-relay@sync-relay
 ```
 
 Codex (full live TUI validation of this candidate is pending):
@@ -36,6 +36,6 @@ The mod uses the Claude Code mods API (early access, can change). With it active
 
 On Claude Code the plugin pre-approves one `Write`: the session's own handoff file, under strict conditions. Your `deny` and `ask` rules still apply.
 
-Claude Code accepts `sync_relay` locally. Claude.ai marketplace sync requires kebab-case, and `claude plugin validate --strict` treats the naming warning as an error.
+On Claude Code the technical name is the kebab-case `sync-relay` (id `sync-relay@sync-relay`), which strict validation and Claude.ai marketplace sync require. The brand, the folders and the Codex manifests stay `sync_relay`.
 
 Everything else is in the [repository README](../../README.md) ([pt-BR](../../README.pt-BR.md), [es](../../README.es.md)) and in [docs/](../../docs).

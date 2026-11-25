@@ -2,7 +2,7 @@
 
 ## 0.3.0 (not published)
 
-The plugin and its bundled marketplace use `sync_relay`. Install the local checkout as `sync_relay@sync_relay`. Claude Code accepts the underscore locally, while strict validation and Claude.ai marketplace sync require kebab-case.
+The brand is `sync_relay`. On Claude Code the technical name of the plugin and of the bundled marketplace is the kebab-case `sync-relay` (install the local checkout as `sync-relay@sync-relay`), because strict validation and Claude.ai marketplace sync require it; the Codex manifests keep `sync_relay` (`sync_relay@sync_relay`).
 
 Upgrading from 0.2.1 requires replacing the old `sync-relay@sync-labs` or `sync-relay@sync-relay` installation. See the [migration and Codex cutover steps](docs/faq.md#how-do-i-upgrade-from-021).
 

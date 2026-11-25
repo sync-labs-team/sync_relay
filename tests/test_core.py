@@ -658,6 +658,19 @@ class Lembrete(Limpo):
                         self.assertTrue(trecho.lower() in pedido.lower(), (cli, lang, trecho))
 
 
+class ManifestoClaude(unittest.TestCase):
+    """Claude Code asks for kebab-case in the technical name (strict validation, claude.ai sync): id sync-relay@sync-relay.
+    The brand stays sync_relay everywhere else (folders, texts, Codex manifests)."""
+    def test_nome_tecnico_em_kebab_so_no_claude(self):
+        plugin = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text("utf-8"))
+        mkt = json.loads((RAIZ / ".claude-plugin" / "marketplace.json").read_text("utf-8"))
+        self.assertEqual(plugin["name"], "sync-relay")
+        self.assertEqual(mkt["name"], "sync-relay")
+        self.assertEqual([x["name"] for x in mkt["plugins"]], [plugin["name"]])
+        self.assertEqual(f'{plugin["name"]}@{mkt["name"]}', "sync-relay@sync-relay")
+        self.assertEqual(mkt["plugins"][0]["source"], "./plugins/sync_relay")  # the folder keeps the brand
+
+
 class SessionStartTabela(Limpo):  # scenario 6
     def test_tabela_da_config(self):
         c = ctx(rodar("claude", SS, CLI))

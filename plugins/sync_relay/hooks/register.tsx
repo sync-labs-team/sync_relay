@@ -3,26 +3,26 @@ import type { EngineInterface as Engine, Register, Timer } from 'claude-code'
 
 import type { PassagemFase } from '../types'
 
-const tokens = atom({ plugin: 'sync_relay', key: 'tokens' } as const, null)
+const tokens = atom({ plugin: 'sync-relay', key: 'tokens' } as const, null)
 // piso: menor contexto visto desde o session.start ou /clear (o que a sessao ja nasce carregando).
-const piso = atom({ plugin: 'sync_relay', key: 'piso' } as const, null)
-const adiado = atom({ plugin: 'sync_relay', key: 'adiado' } as const, null)
-const fase = atom({ plugin: 'sync_relay', key: 'fase' } as const, 'ocioso' as PassagemFase)
+const piso = atom({ plugin: 'sync-relay', key: 'piso' } as const, null)
+const adiado = atom({ plugin: 'sync-relay', key: 'adiado' } as const, null)
+const fase = atom({ plugin: 'sync-relay', key: 'fase' } as const, 'ocioso' as PassagemFase)
 // Modo automatico: ligado (persiste em $.store, chave 'auto'), sessao interativa e segundos que faltam na contagem.
-const auto = atom({ plugin: 'sync_relay', key: 'auto' } as const, false)
+const auto = atom({ plugin: 'sync-relay', key: 'auto' } as const, false)
 // Apresentacao unica da primeira instalacao: vista (persiste em $.store, chave 'apresentado'). O padrao do auto e desligado.
-const apresentado = atom({ plugin: 'sync_relay', key: 'apresentado' } as const, false)
+const apresentado = atom({ plugin: 'sync-relay', key: 'apresentado' } as const, false)
 // Botao fixo "relay auto" acima do campo (sem faixa): /relay button grava no $.store (chave 'botao') e vale em todas as
 // sessoes; sem nada no store vale a chave `button` do config.json (true se faltar).
-const botaoFixo = atom({ plugin: 'sync_relay', key: 'botao' } as const, true)
+const botaoFixo = atom({ plugin: 'sync-relay', key: 'botao' } as const, true)
 // ponto de auto-compactacao da CLI (C) e de onde veio; medido a cada turno (modelo, env e settings podem mudar).
-const compact = atom({ plugin: 'sync_relay', key: 'compact' } as const, null)
-const interativo = atom({ plugin: 'sync_relay', key: 'interativo' } as const, false)
-const restante = atom({ plugin: 'sync_relay', key: 'restante' } as const, 0)
+const compact = atom({ plugin: 'sync-relay', key: 'compact' } as const, null)
+const interativo = atom({ plugin: 'sync-relay', key: 'interativo' } as const, false)
+const restante = atom({ plugin: 'sync-relay', key: 'restante' } as const, 0)
 // A espera por agentes passou de 60 s: a faixa oferece "Trocar mesmo assim".
-const demorou = atom({ plugin: 'sync_relay', key: 'demorou' } as const, false)
+const demorou = atom({ plugin: 'sync-relay', key: 'demorou' } as const, false)
 // O $.state e por sessao (id): depois do /clear a sessao nova nasce com os padroes. Ate o iniciar() dela, nada e desenhado.
-const carregado = atom({ plugin: 'sync_relay', key: 'carregado' } as const, false)
+const carregado = atom({ plugin: 'sync-relay', key: 'carregado' } as const, false)
 
 // D of the switch rule (tokens above the session baseline, capped at 80% of the way to compaction: see pontoDeTroca).
 // Precedence (tests/vectors/paths.json, adaptive_cases): SYNC_RELAY_THRESHOLD (one session) > config `threshold_tokens`
@@ -30,9 +30,9 @@ const carregado = atom({ plugin: 'sync_relay', key: 'carregado' } as const, fals
 export const LIMIAR_ACIMA = 150_000
 const LIMIAR_MIN = 5_000
 const LIMIAR_MAX = 900_000
-const limiar = atom({ plugin: 'sync_relay', key: 'limiar' } as const, LIMIAR_ACIMA)
+const limiar = atom({ plugin: 'sync-relay', key: 'limiar' } as const, LIMIAR_ACIMA)
 // De onde veio o D (env, config, learned, default) e o que o learned.json diz (n sessoes, custo medido da passagem).
-const origemD = atom({ plugin: 'sync_relay', key: 'origemD' } as const, null as OrigemD | null)
+const origemD = atom({ plugin: 'sync-relay', key: 'origemD' } as const, null as OrigemD | null)
 // "Depois" (e Cancelar) esconde a faixa ate o contexto crescer mais isto.
 const DE_NOVO = 50_000
 // Aviso antes da troca automatica, em segundos.

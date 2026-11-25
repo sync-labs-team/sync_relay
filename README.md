@@ -16,7 +16,7 @@ Claude Code:
 
 ```sh
 claude plugin marketplace add ./
-claude plugin install sync_relay@sync_relay
+claude plugin install sync-relay@sync-relay
 ```
 
 Codex (full live TUI validation of this candidate is pending, see [Supported CLIs](#supported-clis)):
@@ -28,7 +28,7 @@ codex plugin add sync_relay@sync_relay
 
 Needs Python 3.9 or newer as `python3` on your PATH. Claude Code also gets the `/relay` command, a button and a status line. In Codex, review and approve the plugin hooks in `/hooks`.
 
-Claude Code accepts `sync_relay` from a local marketplace. `claude plugin validate --strict` fails on the naming warning, and Claude.ai marketplace sync requires kebab-case. See the [FAQ](docs/faq.md) for removal and upgrades.
+On Claude Code the technical name is the kebab-case `sync-relay` (id `sync-relay@sync-relay`), which strict validation and Claude.ai marketplace sync require. The brand, the folders and the Codex manifests stay `sync_relay`. See the [FAQ](docs/faq.md) for removal and upgrades.
 
 ## Highlights
 

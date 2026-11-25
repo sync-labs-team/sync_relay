@@ -1205,7 +1205,7 @@ const vectors = {
 const M = { role: 'user' as const, text: 'resumo', toolUses: [] }
 
 const FAIXA = {
-  plugin: 'sync_relay',
+  plugin: 'sync-relay',
   component: 'AbovePrompt',
   props: {
     hasSurvey: false,
