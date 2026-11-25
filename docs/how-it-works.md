@@ -113,5 +113,6 @@ Hook cost, measured: 50 `PreToolUse` calls through Git Bash on Windows, with `py
 - `Read` with a `limit` up to `read_max_lines` reads any file, as a subagent would. Accepted.
 - `SubagentStop` can hold a subagent for a task of the main session, at most twice. Accepted.
 - A `handoff_dir` that passes the rule but cannot be used (a link or a junction) is not noticed by the mod: the script falls back to the default folder and the two look at different folders. Use a plain folder of your own.
+- On Windows, a successful folder check by the Codex hook does not establish that the handoff writer can write there. If writing fails, the handoff is incomplete. Respect the access policy; Relay does not grant permissions on behalf of the writer. A fallback directory is not authorization to proceed.
 - The mod uses the Claude Code mods API, which is in early access and can change. It sees agents only, not background shell commands; the handoff file carries those.
 - Python and mod suites passed on Windows and Ubuntu 24.04.5 LTS under WSL2 on the earlier commit `81a6ef3`. This candidate still needs qualification; native Linux outside WSL2 and macOS have not been verified.
