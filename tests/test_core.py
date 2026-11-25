@@ -616,7 +616,7 @@ class Lembrete(Limpo):
             c = ctx(rodar("claude", {**UPS, "prompt": palavra, "cwd": "C:\\Proj\\A"}, CLI))
             self.assertEqual(c, EN["reminder"], palavra)  # only the reminder: no handoff request
         c = ctx(rodar("codex", {**UPS, "prompt": "relay", "transcript_path": rollout(str(SB), "codex-tui")}, CLI))
-        self.assertIn("fork_context", c)
+        self.assertIn(EN["handoff_how_codex"], c)
         self.assertIn("8000", c)
         if os.name != "nt":
             self.assertEqual(os.stat(HD).st_mode & 0o777, 0o700)
