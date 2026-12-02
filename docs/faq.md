@@ -29,10 +29,10 @@ It is one plugin now: a single uninstall removes the hooks and the mod.
 
 ## How do I upgrade from 0.2.1?
 
-Version 0.3.0 has a new plugin ID. Plan the switch between sessions so you can confirm which hooks are active before the next turn.
+Version 0.3.0 changes some plugin IDs. Plan the switch between sessions so you can confirm which hooks are active before the next turn.
 
 1. Back up the Relay config and handoff folder, the Claude settings for the installed scope, and the Codex profile's `config.toml` and `hooks.json` if present. Record the old selector, scope and version from `claude plugin list --json` or `codex plugin list --json`. Keep the old package available if you may need to roll back.
-2. Disable or remove the old plugin from its recorded scope. If both old selectors are installed, handle both. The removal commands below use the user scope for Claude. Add `--scope project` or `--scope local` when the listing shows that scope.
+2. Disable or remove the old plugin from its recorded scope if its ID changes. If both old selectors are installed, handle both. In Claude Code, an existing `sync-relay@sync-relay` installation keeps its ID and can be updated in place. If you installed the earlier local build as `sync_relay@sync_relay` in Claude Code, uninstall it and reinstall as `sync-relay@sync-relay`. The removal commands below use the user scope for Claude. Add `--scope project` or `--scope local` when the listing shows that scope.
 
    | Old installation source | Exact old selector | Claude Code removal | Codex removal |
    |---|---|---|---|
@@ -40,10 +40,10 @@ Version 0.3.0 has a new plugin ID. Plan the switch between sessions so you can c
    | Bundled 0.2.1 catalog | `sync-relay@sync-relay` | `claude plugin uninstall sync-relay@sync-relay --keep-data` | `codex plugin remove sync-relay@sync-relay` |
 
    To keep the old installation available while disabled, use `claude plugin disable` with the exact old selector and scope. In Codex, set `enabled = false` in the corresponding `[plugins."sync-relay@sync-labs"]` or `[plugins."sync-relay@sync-relay"]` table in that profile's `config.toml`.
-3. Choose one 0.3.0 selector per CLI. For a local checkout, use `sync-relay@sync-relay` (Claude Code) or `sync_relay@sync_relay` (Codex) with the [README install commands](../README.md#install). Use `sync_relay@sync-labs` only after the [shared catalog has been published and verified](../CHANGELOG.md#shared-catalog-release-order).
+3. Choose one 0.3.0 selector per CLI. In Claude Code, use `sync-relay@sync-relay`. In Codex, use `sync_relay@sync_relay` for a local checkout or `sync_relay@sync-labs` only after the [shared catalog has been published and verified](../CHANGELOG.md#shared-catalog-release-order). See the [README install commands](../README.md#install).
 4. In Codex, keep the standalone setup hook in place until you approve the new plugin hooks in `/hooks` in the target profile. After approval and before sending a prompt, exit the CLI. Remove only the four handlers in that profile's `hooks.json` that run `setup/ops/orquestrador.py codex` under `PreToolUse`, `UserPromptSubmit`, `SessionStart` and `Stop`. Keep RTK and other handlers. Restart and confirm that Relay shows one reminder and blocks a work tool once. If the new hook fails, disable the new plugin before restoring the backup and re-enabling the prior setup.
 
-The config and handoff paths stay the same across the ID change. Claude's saved `/relay auto` and `/relay button` settings may start from their defaults under the new ID.
+The config and handoff paths stay the same, including when the ID changes. Claude's saved `/relay auto` and `/relay button` settings may start from their defaults if the installation changes to a different ID.
 
 ## How do I upgrade from 0.1.x?
 

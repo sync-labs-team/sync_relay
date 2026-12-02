@@ -669,6 +669,23 @@ class ManifestoClaude(unittest.TestCase):
         self.assertEqual([x["name"] for x in mkt["plugins"]], [plugin["name"]])
         self.assertEqual(f'{plugin["name"]}@{mkt["name"]}', "sync-relay@sync-relay")
         self.assertEqual(mkt["plugins"][0]["source"], "./plugins/sync_relay")  # the folder keeps the brand
+        plugin = json.loads((PLUGIN / ".codex-plugin" / "plugin.json").read_text("utf-8"))
+        mkt = json.loads((RAIZ / ".agents" / "plugins" / "marketplace.json").read_text("utf-8"))
+        self.assert_nomes_codex(plugin, mkt)
+
+    def assert_nomes_codex(self, plugin, mkt):
+        self.assertEqual(plugin["name"], "sync_relay")
+        self.assertEqual(mkt["name"], "sync_relay")
+        self.assertEqual([x["name"] for x in mkt["plugins"]], ["sync_relay"])
+
+    def test_codex_rejeita_kebab(self):
+        for plugin, mkt in (
+            ({"name": "sync-relay"}, {"name": "sync_relay", "plugins": [{"name": "sync_relay"}]}),
+            ({"name": "sync_relay"}, {"name": "sync-relay", "plugins": [{"name": "sync_relay"}]}),
+            ({"name": "sync_relay"}, {"name": "sync_relay", "plugins": [{"name": "sync-relay"}]}),
+        ):
+            with self.subTest(plugin=plugin, mkt=mkt), self.assertRaises(AssertionError):
+                self.assert_nomes_codex(plugin, mkt)
 
 
 class SessionStartTabela(Limpo):  # scenario 6
