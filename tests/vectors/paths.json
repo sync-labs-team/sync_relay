@@ -415,7 +415,7 @@
     ]
   ],
   "compaction_cases": {
-    "_comment": "Switch point = floor + min(D, 0.8 x (C - floor)); D = threshold (default 150000); if C - floor <= 0, floor + D. C (Claude) = window - 33000 (compaction fires at window - min(maxOutput, 20000) - 13000). Window: env CLAUDE_CODE_AUTO_COMPACT_WINDOW (>=100000), else settings modelSettings.<model id without [1m] or date suffix>.autoCompactWindow (number >=100000 is explicit; \"auto\" = the model default), else settings autoCompactWindow (number >=100000), else the model default: 1M models (1M ids: [1m] suffix, Fable, Sonnet >=5, Haiku >=5.5, Opus >=4.7) get the \"auto\" window of 400000 (Claude Code 2.1.334 serves it by a remote flag; nothing saved by /autocompact means auto), else 200000; CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200000. With CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (1 to 100): C = min((window - 20000) x pct / 100, window - 33000). C (Codex): model_auto_compact_token_limit from config.toml, else none. origem: env, settings, model, codex-config, none; '+pct' when the override applied. The band (Claude only) skips the codex cases.",
+    "_comment": "Switch point = floor + min(D, 0.8 x (C - floor)); D = threshold (default 150000); if C - floor <= 0, floor + D. C (Claude) = window - 33000 (compaction fires at window - min(maxOutput, 20000) - 13000). Window: env CLAUDE_CODE_AUTO_COMPACT_WINDOW (>=100000), else settings modelSettings.<model id without [1m] or date suffix>.autoCompactWindow (number >=100000 is explicit; \"auto\" = the model default), else settings autoCompactWindow (number >=100000), else the model default: 1M models (1M ids: [1m] suffix, Fable, Sonnet >=5, Haiku >=5.5, Opus >=4.7) get the \"auto\" window of 400000 (Claude Code 2.1.334 serves it by a remote flag; nothing saved by /autocompact means auto), else 200000; CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200000. With CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (1 to 100): C = min((window - 20000) x pct / 100, window - 33000). C (Codex): model_auto_compact_token_limit from config.toml, else none. origem: env, settings, model, codex-config, none; '+pct' when the override applied. The band (Claude only) skips the codex cases. Precedence rules, as Claude Code 2.1.334 reads them: a per-model value, \"auto\" included, beats the top-level one (\"auto\" per model + top-level 500000 = the model default); among keys that normalize to the same id the canonical key (no date suffix) wins whatever the order; a per-model value that is not usable (below 100000, text, boolean) is skipped and the top-level value applies (assumption: Claude Code's own fallback there was not measured).",
     "cases": [
       {
         "name": "claude_1m_opus_4_7",
@@ -593,7 +593,7 @@
         "model": "claude-opus-4-7",
         "env": {},
         "settings": {
-          "autoCompactWindow": Infinity
+          "autoCompactWindow": 1e400
         },
         "codex_limit": null,
         "threshold": null,
@@ -1108,6 +1108,109 @@
         "c": 267000,
         "origem": "env",
         "switch": 180000
+      },
+      {
+        "name": "canonical_key_beats_dated_key_dated_first",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5-20270101": {
+              "autoCompactWindow": 1000000
+            },
+            "claude-opus-5-5": {
+              "autoCompactWindow": 150000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 117000,
+        "origem": "settings",
+        "switch": 99600
+      },
+      {
+        "name": "canonical_key_beats_dated_key_canonical_first",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 150000
+            },
+            "claude-opus-5-5-20270101": {
+              "autoCompactWindow": 1000000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 117000,
+        "origem": "settings",
+        "switch": 99600
+      },
+      {
+        "name": "model_setting_auto_beats_top_level_500k",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": "auto"
+            }
+          },
+          "autoCompactWindow": 500000
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_invalid_falls_to_top_level",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 99999
+            }
+          },
+          "autoCompactWindow": 500000
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 467000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_exactly_100000",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 100000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 67000,
+        "origem": "settings",
+        "switch": 59600
       },
       {
         "name": "auto_400k_floor_82267_d_400k",

@@ -428,7 +428,7 @@ const vectors = {
     ]
   ],
   "compaction_cases": {
-    "_comment": "Switch point = floor + min(D, 0.8 x (C - floor)); D = threshold (default 150000); if C - floor <= 0, floor + D. C (Claude) = window - 33000 (compaction fires at window - min(maxOutput, 20000) - 13000). Window: env CLAUDE_CODE_AUTO_COMPACT_WINDOW (>=100000), else settings modelSettings.<model id without [1m] or date suffix>.autoCompactWindow (number >=100000 is explicit; \"auto\" = the model default), else settings autoCompactWindow (number >=100000), else the model default: 1M models (1M ids: [1m] suffix, Fable, Sonnet >=5, Haiku >=5.5, Opus >=4.7) get the \"auto\" window of 400000 (Claude Code 2.1.334 serves it by a remote flag; nothing saved by /autocompact means auto), else 200000; CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200000. With CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (1 to 100): C = min((window - 20000) x pct / 100, window - 33000). C (Codex): model_auto_compact_token_limit from config.toml, else none. origem: env, settings, model, codex-config, none; '+pct' when the override applied. The band (Claude only) skips the codex cases.",
+    "_comment": "Switch point = floor + min(D, 0.8 x (C - floor)); D = threshold (default 150000); if C - floor <= 0, floor + D. C (Claude) = window - 33000 (compaction fires at window - min(maxOutput, 20000) - 13000). Window: env CLAUDE_CODE_AUTO_COMPACT_WINDOW (>=100000), else settings modelSettings.<model id without [1m] or date suffix>.autoCompactWindow (number >=100000 is explicit; \"auto\" = the model default), else settings autoCompactWindow (number >=100000), else the model default: 1M models (1M ids: [1m] suffix, Fable, Sonnet >=5, Haiku >=5.5, Opus >=4.7) get the \"auto\" window of 400000 (Claude Code 2.1.334 serves it by a remote flag; nothing saved by /autocompact means auto), else 200000; CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200000. With CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (1 to 100): C = min((window - 20000) x pct / 100, window - 33000). C (Codex): model_auto_compact_token_limit from config.toml, else none. origem: env, settings, model, codex-config, none; '+pct' when the override applied. The band (Claude only) skips the codex cases. Precedence rules, as Claude Code 2.1.334 reads them: a per-model value, \"auto\" included, beats the top-level one (\"auto\" per model + top-level 500000 = the model default); among keys that normalize to the same id the canonical key (no date suffix) wins whatever the order; a per-model value that is not usable (below 100000, text, boolean) is skipped and the top-level value applies (assumption: Claude Code's own fallback there was not measured).",
     "cases": [
       {
         "name": "claude_1m_opus_4_7",
@@ -1123,6 +1123,109 @@ const vectors = {
         "switch": 180000
       },
       {
+        "name": "canonical_key_beats_dated_key_dated_first",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5-20270101": {
+              "autoCompactWindow": 1000000
+            },
+            "claude-opus-5-5": {
+              "autoCompactWindow": 150000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 117000,
+        "origem": "settings",
+        "switch": 99600
+      },
+      {
+        "name": "canonical_key_beats_dated_key_canonical_first",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 150000
+            },
+            "claude-opus-5-5-20270101": {
+              "autoCompactWindow": 1000000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 117000,
+        "origem": "settings",
+        "switch": 99600
+      },
+      {
+        "name": "model_setting_auto_beats_top_level_500k",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": "auto"
+            }
+          },
+          "autoCompactWindow": 500000
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_invalid_falls_to_top_level",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 99999
+            }
+          },
+          "autoCompactWindow": 500000
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 467000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_exactly_100000",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 100000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 67000,
+        "origem": "settings",
+        "switch": 59600
+      },
+      {
         "name": "auto_400k_floor_82267_d_400k",
         "cli": "claude",
         "model": "claude-opus-5-5",
@@ -1580,7 +1683,7 @@ test('deveAvisar com o ponto de compactacao: piso 30k, janela de 200K troca em 1
   expect(deveAvisar(139_600, 30_000, null, 'ocioso', 150_000, 167_000)).toBe(true)
   expect(deveAvisar(179_000, 30_000, null, 'ocioso', 150_000, 367_000)).toBe(false)
   expect(deveAvisar(180_000, 30_000, null, 'ocioso', 150_000, 367_000)).toBe(true)
-  expect(deveAvisar(139_599, 30_000, null, 'ocioso', 300_000, 200_000)).toBe(false)
+  expect(deveAvisar(139_599, 30_000, null, 'ocioso', 300_000, 167_000)).toBe(false)
   expect(deveAvisar(139_600, 30_000, null, 'ocioso', 300_000, 167_000)).toBe(true)
 })
 
@@ -4067,7 +4170,7 @@ test('remembered: session env SYNC_RELAY_AUTO beats the store', async ($, on) =>
   expect(mem.get('auto')).toBe(true)
 })
 
-test('model from the API: a 200K model switches at floor + 136k (139.6k), not 180k', async ($, on) => {
+test('model from the API: a 200K model switches at floor + 109.6k (139.6k), not 180k', async ($, on) => {
   const tokens = { v: 30_000 }
   await cfgScene($, on, { SYNC_RELAY_LANG: 'en' }, null, tokens, undefined, { modelo: 'claude-sonnet-4-6', janela: 200_000 })
   tokens.v = 139_599
@@ -4391,4 +4494,26 @@ test('R5: sem threshold_tokens, ligar o auto nao avisa do config', async ($, on)
   await cfgScene($, on, env, '{"lang":"en"}', { v: 30_000 }, undefined, { modelo: 'claude-opus-4-7' })
   const r = (await $.command.run({ command: 'relay', args: 'auto' } as never)) as any
   expect(r.text).not.toContain('threshold_tokens')
+})
+test('R5: SYNC_RELAY_THRESHOLD (this session) sits above threshold_tokens, so ligar o auto does not say the config rules', async ($, on) => {
+  const env = { SYNC_RELAY_LANG: 'en', SYNC_RELAY_CONFIG: 'C:/cfg/config.json', SYNC_RELAY_THRESHOLD: '5k' }
+  await cfgScene($, on, env, '{"threshold_tokens":400000}', { v: 30_000 }, undefined, { modelo: 'claude-opus-4-7' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true }) // the env override is read at session.start
+  const r = (await $.command.run({ command: 'relay', args: 'auto' } as never)) as any
+  expect(r.text).not.toContain('threshold_tokens')
+})
+test('R5: "adaptive": false has no learned point to hide, so no warning and no "relay learn" even with threshold_tokens and no learned.json', async ($, on) => {
+  const antes = (globalThis as any).TXT
+  ;(globalThis as any).TXT = '{"adaptive":false,"threshold_tokens":400000}' // the helper answers any other file with TXT: here, the config
+  try {
+    const c = await auto($, on, { ligado: false, penv: { SYNC_RELAY_LANG: 'en', SYNC_RELAY_CONFIG: 'C:/cfg/config.json' } })
+    c.aprendido.v = null
+    const r = (await $.command.run({ command: 'relay', args: 'auto' } as never)) as any
+    await c.relogio.advance(200)
+    await c.relogio.settle()
+    expect(r.text).not.toContain('threshold_tokens')
+    expect(c.enviados).not.toContain('relay learn')
+  } finally {
+    ;(globalThis as any).TXT = antes
+  }
 })

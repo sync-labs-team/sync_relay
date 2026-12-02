@@ -159,7 +159,8 @@ function janelaSettings(modelo: string | undefined, settings: unknown): number |
   const chave = chaveModelo(modelo)
   const porModelo = s.modelSettings
   if (chave && porModelo !== null && typeof porModelo === 'object') {
-    for (const [k, v] of Object.entries(porModelo)) {
+    // the canonical key (no date suffix) wins over a dated one, whatever the order: like Claude Code (`if (h === e) { g = v; break }`)
+    for (const [k, v] of Object.entries(porModelo).sort(([x], [y]) => Number(y === chave) - Number(x === chave))) {
       const a = v !== null && typeof v === 'object' && chaveModelo(k) === chave ? (v as Record<string, unknown>).autoCompactWindow : undefined
       if (a === 'auto') return 'auto'
       const n = inteiro(a, JANELA_MIN, Infinity, false)
@@ -1246,7 +1247,8 @@ async function calcularAoAtivar($: Engine): Promise<string> {
       .catch(() => null)
     if (aprendidoPrecisaRefazer(txt, await $.clock.now())) pedirAprendizado($)
   }
-  return amb.config.threshold === undefined ? '' : tx('thresholdWins', Math.round(amb.config.threshold / 1000))
+  // the env override of this session (SYNC_RELAY_THRESHOLD) sits above the config: then threshold_tokens does not rule
+  return amb.config.threshold === undefined || sobre?.limiar !== undefined ? '' : tx('thresholdWins', Math.round(amb.config.threshold / 1000))
 }
 
 /** origem vai para o rastro: no motor real o auto ja mudou sem se saber por onde (botao, comando ou apresentacao). */

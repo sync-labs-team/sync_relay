@@ -847,7 +847,8 @@ def _janela_settings(modelo, settings):
         return None
     por_modelo, chave = settings.get("modelSettings"), _chave_modelo(modelo)
     if chave and isinstance(por_modelo, dict):
-        for k, v in por_modelo.items():
+        # the canonical key (no date suffix) wins over a dated one, whatever the order: like Claude Code
+        for k, v in sorted(por_modelo.items(), key=lambda kv: kv[0] != chave):
             a = v.get("autoCompactWindow") if isinstance(v, dict) and _chave_modelo(k) == chave else None
             if a == "auto" or _inteiro(a, JANELA_MIN, texto=False) is not None:
                 return a if a == "auto" else _inteiro(a, JANELA_MIN, texto=False)
