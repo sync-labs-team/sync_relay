@@ -6,6 +6,7 @@ Hooks run as subprocesses with the same command shape as hooks/*.json, in a sand
 """
 import importlib.util
 from itertools import accumulate
+import itertools
 import json
 import ntpath
 import os
@@ -67,6 +68,8 @@ def rodar(cli, entrada, env=None, cfg=None, cru=None):
     cf.write_bytes(cru if cru is not None else json.dumps({**BASE_CFG, **(cfg or {})}).encode("utf-8"))
     e["SYNC_RELAY_CONFIG"] = str(cf)
     e.update(env or {})
+    if isinstance(entrada, dict) and entrada.get("hook_event_name") == "Stop" and entrada.get("session_id") == STOP["session_id"]:
+        entrada = {**entrada, "session_id": "stop-%d" % next(SEQ_STOP)}  # the Stop warning is once per session: each call is a new one
     dados = entrada if isinstance(entrada, bytes) else json.dumps(entrada, ensure_ascii=False).encode("utf-8")
     r = subprocess.run([sys.executable, "-I", "-c", CMD, cli], input=dados, capture_output=True, env=e, timeout=60, cwd=str(SB))
     assert r.returncode == 0, r.stderr
@@ -112,6 +115,7 @@ def transcript_claude(pasta, nome, totais, extra=()):
 
 PRE = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {}, "cwd": "C:\\x", "session_id": "s-1"}
 UPS = {"hook_event_name": "UserPromptSubmit", "prompt": "oi", "cwd": "C:\\x", "session_id": "s-1"}
+SEQ_STOP = itertools.count()
 STOP = {"hook_event_name": "Stop", "stop_hook_active": False, "cwd": "C:\\x", "session_id": "s-1"}
 SS = {"hook_event_name": "SessionStart", "source": "startup", "cwd": "C:\\Proj\\A", "session_id": "s-1"}
 
@@ -398,13 +402,21 @@ class Trava(Limpo):  # scenarios 1-3
                 for tool in ("request_user_input_async_extra", "update_goal"):
                     self.assertTrue(negou(rodar("codex", {**cp, "transcript_path": transcript, "tool_name": tool})), tool)
                 goal = {**cp, "transcript_path": transcript, "tool_name": "update_goal"}
-                self.assertIsNone(rodar("codex", {**goal, "tool_input": {"status": "blocked"}}))
-                for payload in (None, '{"status":"blocked"}', {"status": "complete"}, {"status": "paused"},
-                                {"status": "blocked", "goal_id": "other"}):
+                # the exact call that looped the goal 680 times (laudo 02/12): tools.update_goal({status:"complete"}) reaches the hook as this
+                for status in ("complete", "blocked", "paused"):
+                    with self.subTest(transcript=transcript, status=status):
+                        self.assertIsNone(rodar("codex", {**goal, "tool_input": {"status": status}}))
+                for payload in (None, {}, '{"status":"complete"}', '{"status":"blocked"}', {"status": "complete", "goal_id": "other"},
+                                {"status": "blocked", "goal_id": "other"}, {"status": "resume"}, {"status": "Complete"},
+                                {"status": ["complete"]}, {"status": None}, {"goal_id": "x"}, ["complete"]):
                     with self.subTest(transcript=transcript, payload=payload):
                         self.assertTrue(negou(rodar("codex", {**goal, "tool_input": payload})))
-                for tool in ("update_goal_extra", "mcp__example__update_goal", "Bash"):
-                    self.assertTrue(negou(rodar("codex", {**goal, "tool_name": tool, "tool_input": {"status": "blocked"}})), tool)
+                for tool in ("update_goal_extra", "mcp__example__update_goal", "Update_Goal", "exec", "Bash"):
+                    for status in ("blocked", "complete"):
+                        self.assertTrue(negou(rodar("codex", {**goal, "tool_name": tool, "tool_input": {"status": status}})), tool)
+                for tool in ("get_goal", "create_goal", "send_message_to_user_async", "collaborationsend_input"):
+                    with self.subTest(transcript=transcript, tool=tool):
+                        self.assertIsNone(rodar("codex", {**cp, "transcript_path": transcript, "tool_name": tool}))
                 for tool in ("multi_agent_v1wait_agent", "multi_agent_v1send_input",
                              "collaborationspawn_agent", "collaborationwait_agent",
                              "collaborationsend_message", "collaborationlist_agents", "collaborationfollowup_task",
@@ -1483,6 +1495,18 @@ class PontoDeTroca(Limpo):  # v0.1.1: switch = floor + min(D, 0.8 x (C - floor))
 
     def stop(self, cli, caminho, env=None, cfg=None):
         return rodar(cli, {**STOP, "transcript_path": caminho}, {**CLI, **(env or {})}, cfg)
+
+    def test_stop_avisa_uma_vez_por_sessao(self):  # past the switch point: the 1st Stop warns, the next ones of the same session do not
+        with tempfile.TemporaryDirectory() as t:
+            alto = modelo_claude(t, "once", [30000, 190000], "claude-opus-4-7")
+            baixo = modelo_claude(t, "once-low", [30000, 100000], "claude-opus-4-7")
+            ev = lambda sid, tr: rodar("claude", {**STOP, "session_id": sid, "transcript_path": tr}, CLI)
+            self.assertIsNone(ev("sa", baixo))  # below the point: no warning, and it does not use up the one-time marker
+            self.assertIn("switch point (180k)", ev("sa", alto)["systemMessage"])
+            self.assertIsNone(ev("sa", alto))
+            self.assertIsNone(ev("sa", alto))
+            self.assertIn("switch point (180k)", ev("sb", alto)["systemMessage"])  # a new session warns again
+            self.assertIsNone(ev("sb", alto))
 
     def test_stop_claude_pelo_modelo_do_transcript(self):  # floor 30k: 1M model switches at 180k, 200K model at 139.6k
         with tempfile.TemporaryDirectory() as t:

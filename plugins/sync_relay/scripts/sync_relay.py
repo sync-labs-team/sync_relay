@@ -56,6 +56,9 @@ LIVRES = {
     "collaborationinterrupt_agent", "multi_agent_v1close_agent", "multi_agent_v1resume_agent",
     "interrupt_agent", "close_agent", "resume_agent", "update_plan", "request_user_input",
     "request_user_input_async",
+    "collaborationsend_input",
+    # Codex session control, not work: read or create the goal, talk to the user (update_goal is judged below)
+    "get_goal", "create_goal", "send_message_to_user_async",
 }
 CAMADAS = ("lookup", "judgment", "build", "hard", "plan")
 
@@ -107,7 +110,7 @@ VIDA_ARQUIVO = 7 * 86400
 # slug() is [a-z0-9-] and never starts with '-': names have no separator and no other dot
 NOME_DO_PLUGIN = re.compile(r"[a-z0-9-]+(\.usada)?\.md")  # only in the default folder
 # underscore files: the plugin's own, cleaned in ANY folder (a configured one may hold the user's notes, never these)
-NOME_SUBLINHADO = re.compile(r"_req-[0-9]+\.txt|_detect-[^/\\]+\.flag|_trace-[0-9a-f]{8}\.md"
+NOME_SUBLINHADO = re.compile(r"_req-[0-9]+\.txt|_detect-[^/\\]+\.flag|_stop-[A-Za-z0-9]+\.flag|_trace-[0-9a-f]{8}\.md"
                              r"|_modo-[ps][A-Za-z0-9]+\.txt|_repo-[ps][A-Za-z0-9]+-[0-9a-f]{8}\.flag|_alias-[ps][A-Za-z0-9]+\.flag|_sub-[A-Za-z0-9_-]{1,64}\.n")
 ALIAS_ANTIGOS = ("MODE", "LANG", "CONFIG")  # SYNCLABS_RELAY_<X> worked before 0.2.0; out in 0.4.0
 MODOS_SESSAO = {"off": "off", "remind": "remind", "on": "enforce"}  # what the user types -> what is stored
@@ -530,10 +533,10 @@ def marcar(pasta, nome):
         return False
 
 
-def avisar_uma_vez(d, pasta):
+def avisar_uma_vez(d, pasta, prefixo="_detect-"):
     """True only the first time per session id (marker file in the handoff folder)."""
     sid = re.sub(r"[^A-Za-z0-9]", "", str(d.get("session_id") or ""))[:24] or "nosid"
-    return marcar(pasta, "_detect-" + sid + ".flag")
+    return marcar(pasta, prefixo + sid + ".flag")
 
 
 # ---------- mode of one session (v0.2.1) ----------
@@ -1737,7 +1740,10 @@ def processar(d, cli, env, home, nt):
         nome = d.get("tool_name")
         if not trava or (isinstance(nome, str) and (nome in LIVRES or nome in cfg["allowed_tools"])):
             return None, None
-        if cli == "codex" and d.get("tool_name") == "update_goal" and d.get("tool_input") == {"status": "blocked"}:
+        ti = d.get("tool_input")  # update_goal: only {"status": complete|blocked|paused}, nothing else in the object; denying
+        # "complete" left the goal active and the runtime re-prompted ~25 times a minute (laudo 02/12/2026)
+        if (cli == "codex" and nome == "update_goal" and isinstance(ti, dict) and list(ti) == ["status"]
+                and ti["status"] in ("complete", "blocked", "paused")):
             return None, None
         if cli == "claude" and escrita_do_handoff(d, pasta):
             return None, None
@@ -1829,7 +1835,7 @@ def processar(d, cli, env, home, nt):
         n, piso = tokens_e_piso(d.get("transcript_path"), cli)
         if n and piso is not None:
             troca, origem, aprendido = troca_da_sessao(d, cli, cfg, env, home, piso, nt)
-            if n >= troca:
+            if n >= troca and avisar_uma_vez(d, pasta, "_stop-"):  # once per session: later Stops were silent noise
                 return {"systemMessage": t("stop_warning", total=n // 1000, extra=(n - piso) // 1000, limit=troca // 1000,
                                            origin=t("origin_learned", n=aprendido["n"]) if origem == "learned" else "")}, None
     if evento == "SubagentStop" and lembra and not d.get("stop_hook_active"):
