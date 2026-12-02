@@ -436,6 +436,8 @@ class Trava(Limpo):  # scenarios 1-3
             self.assertIsNone(rodar("codex", {**cp, "transcript_path": tui}, cfg={"codex_interactive_originators": ["outro"]}))
             self.assertTrue(negou(rodar("codex", {**cp, "tool_name": "Write", "transcript_path": tui})))
             self.assertTrue(negou(rodar("claude", {**PRE, "tool_name": "update_goal", "tool_input": {"status": "blocked"}}, CLI)))
+            for tool in ("get_goal", "create_goal", "send_message_to_user_async", "collaborationsend_input"):  # Codex-only names: not free on Claude
+                self.assertTrue(negou(rodar("claude", {**PRE, "tool_name": tool}, CLI)), tool)
 
 
 class Idioma(Limpo):  # scenario 5
@@ -1507,6 +1509,32 @@ class PontoDeTroca(Limpo):  # v0.1.1: switch = floor + min(D, 0.8 x (C - floor))
             self.assertIsNone(ev("sa", alto))
             self.assertIn("switch point (180k)", ev("sb", alto)["systemMessage"])  # a new session warns again
             self.assertIsNone(ev("sb", alto))
+
+    def test_stop_codex_uma_vez_por_sessao(self):  # same rule on Codex: two Stops of one session, one warning; another session warns again
+        with tempfile.TemporaryDirectory() as t:
+            alto = rollout(t, "codex-tui", 190000, primeiro=30000)
+            ev = lambda sid: rodar("codex", {**STOP, "session_id": sid, "transcript_path": alto}, {"CODEX_HOME": t, "LANG": "en_US.UTF-8"})
+            self.assertIn("switch point", ev("cx-a")["systemMessage"])
+            self.assertIsNone(ev("cx-a"))
+            self.assertIn("switch point", ev("cx-b")["systemMessage"])
+
+    def test_stop_marcador_e_hash_do_id(self):  # marker name = sha256(session_id)[:16] (like orquestrador.py), not the truncated id
+        import hashlib
+        with tempfile.TemporaryDirectory() as t:
+            alto = modelo_claude(t, "hash", [30000, 190000], "claude-opus-4-7")
+            sid = "ab" * 20  # 40 chars: the old 24-char truncation would collide with "ab"*12 + anything
+            rodar("claude", {**STOP, "session_id": sid, "transcript_path": alto}, CLI)
+            self.assertTrue((HD / ("_stop-%s.flag" % hashlib.sha256(sid.encode()).hexdigest()[:16])).exists())
+            self.assertIn("switch point", rodar("claude", {**STOP, "session_id": "ab" * 12 + "zz", "transcript_path": alto}, CLI)["systemMessage"])
+
+    def test_stop_sem_session_id_avisa_sempre_e_nao_grava(self):  # no id: no shared `nosid` marker that silences every such session
+        with tempfile.TemporaryDirectory() as t:
+            alto = modelo_claude(t, "nosid", [30000, 190000], "claude-opus-4-7")
+            sem = {k: v for k, v in STOP.items() if k != "session_id"}
+            antes = set(HD.glob("_stop-*")) if HD.exists() else set()
+            for _ in range(2):
+                self.assertIn("switch point", rodar("claude", {**sem, "transcript_path": alto}, CLI)["systemMessage"])
+            self.assertEqual(set(HD.glob("_stop-*")) if HD.exists() else set(), antes)
 
     def test_stop_claude_pelo_modelo_do_transcript(self):  # floor 30k: 1M model switches at 180k, 200K model at 139.6k
         with tempfile.TemporaryDirectory() as t:

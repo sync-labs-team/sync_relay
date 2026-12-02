@@ -22,6 +22,7 @@ Config: see README (file `sync_relay/config.json`; env SYNC_RELAY_MODE / _LANG /
 Any error: do nothing (fail open). Output is ASCII JSON: under a pipe the Windows stdout is cp1252.
 """
 import glob
+import hashlib
 import json
 import locale
 import ntpath
@@ -56,10 +57,10 @@ LIVRES = {
     "collaborationinterrupt_agent", "multi_agent_v1close_agent", "multi_agent_v1resume_agent",
     "interrupt_agent", "close_agent", "resume_agent", "update_plan", "request_user_input",
     "request_user_input_async",
-    "collaborationsend_input",
-    # Codex session control, not work: read or create the goal, talk to the user (update_goal is judged below)
-    "get_goal", "create_goal", "send_message_to_user_async",
 }
+# Codex session control, not work: read or create the goal, talk to the user (update_goal is judged below). Codex only:
+# the hook knows the CLI, so a Claude tool with one of these names stays denied
+LIVRES_CODEX = {"collaborationsend_input", "get_goal", "create_goal", "send_message_to_user_async"}
 CAMADAS = ("lookup", "judgment", "build", "hard", "plan")
 
 
@@ -537,6 +538,14 @@ def avisar_uma_vez(d, pasta, prefixo="_detect-"):
     """True only the first time per session id (marker file in the handoff folder)."""
     sid = re.sub(r"[^A-Za-z0-9]", "", str(d.get("session_id") or ""))[:24] or "nosid"
     return marcar(pasta, prefixo + sid + ".flag")
+
+
+def avisar_stop_uma_vez(d, pasta):
+    """Stop warning once per session. Marker = sha256(session_id)[:16] (same scheme as orquestrador.py); no id = no marker, always warn."""
+    sid = d.get("session_id")
+    if not isinstance(sid, str) or not sid:
+        return True
+    return marcar(pasta, "_stop-%s.flag" % hashlib.sha256(sid.encode("utf-8")).hexdigest()[:16])
 
 
 # ---------- mode of one session (v0.2.1) ----------
@@ -1738,7 +1747,7 @@ def processar(d, cli, env, home, nt):
         aviso = {"systemMessage": chr(10).join(x for x in ((aviso or {}).get("systemMessage"), t("alias_warn", names=", ".join(antigos))) if x)}
     if evento == "PreToolUse":
         nome = d.get("tool_name")
-        if not trava or (isinstance(nome, str) and (nome in LIVRES or nome in cfg["allowed_tools"])):
+        if not trava or (isinstance(nome, str) and (nome in LIVRES or (cli == "codex" and nome in LIVRES_CODEX) or nome in cfg["allowed_tools"])):
             return None, None
         ti = d.get("tool_input")  # update_goal: only {"status": complete|blocked|paused}, nothing else in the object; denying
         # "complete" left the goal active and the runtime re-prompted ~25 times a minute (laudo 02/12/2026)
@@ -1835,7 +1844,7 @@ def processar(d, cli, env, home, nt):
         n, piso = tokens_e_piso(d.get("transcript_path"), cli)
         if n and piso is not None:
             troca, origem, aprendido = troca_da_sessao(d, cli, cfg, env, home, piso, nt)
-            if n >= troca and avisar_uma_vez(d, pasta, "_stop-"):  # once per session: later Stops were silent noise
+            if n >= troca and avisar_stop_uma_vez(d, pasta):  # once per session: later Stops were silent noise
                 return {"systemMessage": t("stop_warning", total=n // 1000, extra=(n - piso) // 1000, limit=troca // 1000,
                                            origin=t("origin_learned", n=aprendido["n"]) if origem == "learned" else "")}, None
     if evento == "SubagentStop" and lembra and not d.get("stop_hook_active"):
