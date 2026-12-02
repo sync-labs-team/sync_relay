@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { MSG, arquivoAprendido, compactacao, CONTAGEM_S, configFile, defaultHandoffDir, deveAvisar, escolherLimiar, janela1m, LIMIAR_ACIMA, limiarAprendido, nomeArquivo, parseConfig, pontoDeTroca, resolveLang, slug, TETO_ESCRITA_MS } from './hooks/register'
+import { MSG, aprendidoPrecisaRefazer, arquivoAprendido, compactacao, CONTAGEM_S, configFile, defaultHandoffDir, deveAvisar, escolherLimiar, janela1m, LIMIAR_ACIMA, limiarAprendido, nomeArquivo, parseConfig, pontoDeTroca, resolveLang, slug, TETO_ESCRITA_MS } from './hooks/register'
 
 // Existing assertions use the pt-BR wording: pin the language (the test host locale is not stable).
 const pt = (on: any) => on('env.get', (_: any, e: any) => ({ value: e.name === 'SYNC_RELAY_LANG' ? 'pt-BR' : undefined }))
@@ -428,7 +428,7 @@ const vectors = {
     ]
   ],
   "compaction_cases": {
-    "_comment": "Switch point = floor + min(D, 0.8 x (C - floor)); D = threshold (default 150000); if C - floor <= 0, floor + D. C (Claude): env CLAUDE_CODE_AUTO_COMPACT_WINDOW (>=100000), else settings autoCompactWindow (number >=100000), else the model window (1M ids: [1m] suffix, Fable, Sonnet >=5, Haiku >=5.5, Opus >=4.7 -> 967000; else 200000; CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200000), then x CLAUDE_AUTOCOMPACT_PCT_OVERRIDE/100 (1 to 100). C (Codex): model_auto_compact_token_limit from config.toml, else none. origem: env, settings, model, codex-config, none; '+pct' when the override applied. The band (Claude only) skips the codex cases.",
+    "_comment": "Switch point = floor + min(D, 0.8 x (C - floor)); D = threshold (default 150000); if C - floor <= 0, floor + D. C (Claude) = window - 33000 (compaction fires at window - min(maxOutput, 20000) - 13000). Window: env CLAUDE_CODE_AUTO_COMPACT_WINDOW (>=100000), else settings modelSettings.<model id without [1m] or date suffix>.autoCompactWindow (number >=100000 is explicit; \"auto\" = the model default), else settings autoCompactWindow (number >=100000), else the model default: 1M models (1M ids: [1m] suffix, Fable, Sonnet >=5, Haiku >=5.5, Opus >=4.7) get the \"auto\" window of 400000 (Claude Code 2.1.334 serves it by a remote flag; nothing saved by /autocompact means auto), else 200000; CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200000. With CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (1 to 100): C = min((window - 20000) x pct / 100, window - 33000). C (Codex): model_auto_compact_token_limit from config.toml, else none. origem: env, settings, model, codex-config, none; '+pct' when the override applied. The band (Claude only) skips the codex cases.",
     "cases": [
       {
         "name": "claude_1m_opus_4_7",
@@ -439,7 +439,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -452,9 +452,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "codex_limit_120k",
@@ -491,9 +491,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": 300000,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "threshold_100k_claude_1m",
@@ -504,7 +504,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": 100000,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 130000
       },
@@ -519,7 +519,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 500000,
+        "c": 467000,
         "origem": "env",
         "switch": 180000
       },
@@ -534,9 +534,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "env_window_junk_ignored",
@@ -549,9 +549,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "env_beats_settings",
@@ -566,7 +566,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 300000,
+        "c": 267000,
         "origem": "env",
         "switch": 180000
       },
@@ -581,9 +581,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 150000,
+        "c": 117000,
         "origem": "settings",
-        "switch": 126000
+        "switch": 99600
       },
       {
         "name": "settings_window_not_a_number_ignored",
@@ -596,7 +596,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -606,12 +606,12 @@ const vectors = {
         "model": "claude-opus-4-7",
         "env": {},
         "settings": {
-          "autoCompactWindow": 1e400
+          "autoCompactWindow": Infinity
         },
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -626,7 +626,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -641,9 +641,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 96700,
+        "c": 38000,
         "origem": "model+pct",
-        "switch": 83360
+        "switch": 36400
       },
       {
         "name": "pct_override_0_ignored",
@@ -656,7 +656,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -671,7 +671,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -687,9 +687,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 150000,
+        "c": 140000,
         "origem": "env+pct",
-        "switch": 126000
+        "switch": 118000
       },
       {
         "name": "disable_1m_forces_200k",
@@ -702,9 +702,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "suffix_1m",
@@ -715,7 +715,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -728,7 +728,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -741,7 +741,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -754,7 +754,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -767,7 +767,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -780,9 +780,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "haiku_4_5_200k",
@@ -793,9 +793,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "opus_4_6_200k",
@@ -806,9 +806,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "opus_4_8_dated_1m",
@@ -819,7 +819,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -832,7 +832,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -845,9 +845,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "unknown_model_200k",
@@ -858,9 +858,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "no_model_200k",
@@ -871,9 +871,9 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "compaction_below_floor_no_cap",
@@ -884,7 +884,7 @@ const vectors = {
         "codex_limit": null,
         "threshold": null,
         "floor": 250000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
         "switch": 400000
       },
@@ -900,6 +900,240 @@ const vectors = {
         "c": 20000,
         "origem": "codex-config",
         "switch": 180000
+      },
+      {
+        "name": "nothing_saved_1m_model_is_auto_400k",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": null,
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_1m_explicit",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 1000000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 967000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_auto",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": "auto"
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_beats_top_level",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 1000000
+            }
+          },
+          "autoCompactWindow": 500000
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 967000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "top_level_500k_only",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "autoCompactWindow": 500000
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 467000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_for_another_model",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-sonnet-5-5": {
+              "autoCompactWindow": 1000000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_key_matches_1m_suffix",
+        "cli": "claude",
+        "model": "claude-opus-5-5[1m]",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 1000000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 967000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_key_matches_dated_id",
+        "cli": "claude",
+        "model": "claude-opus-5-5-20270101",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 300000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 267000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_below_100k_ignored",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 99999
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_string_number_ignored",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": "150000"
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_true_ignored",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": true
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "env_beats_model_setting",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {
+          "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"
+        },
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 1000000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 267000,
+        "origem": "env",
+        "switch": 180000
+      },
+      {
+        "name": "auto_400k_floor_82267_d_400k",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": null,
+        "codex_limit": null,
+        "threshold": 400000,
+        "floor": 82267,
+        "c": 367000,
+        "origem": "model",
+        "switch": 310053
       }
     ]
   },
@@ -1323,10 +1557,10 @@ test('1M window: [1m] suffix, Fable, Sonnet 5+, Haiku 5.5+, Opus 4.7+; anything 
 })
 
 test('a window from the API upgrades only a model the table does not know; DISABLE_1M still wins', () => {
-  expect(compactacao('opus', {}, null, 1_000_000).c).toBe(967_000) // alias: the API says 1M
-  expect(compactacao('claude-sonnet-4-6', {}, null, 1_000_000).c).toBe(200_000) // known and small: the table wins
-  expect(compactacao(undefined, { CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' }, null, 1_000_000).c).toBe(200_000)
-  expect(compactacao(undefined, {}, null, 200_000).c).toBe(200_000)
+  expect(compactacao('opus', {}, null, 1_000_000).c).toBe(367_000) // alias: the API says 1M
+  expect(compactacao('claude-sonnet-4-6', {}, null, 1_000_000).c).toBe(167_000) // known and small: the table wins
+  expect(compactacao(undefined, { CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' }, null, 1_000_000).c).toBe(167_000)
+  expect(compactacao(undefined, {}, null, 200_000).c).toBe(167_000)
 })
 
 test('avisa so 150k acima do piso; "Depois" adia ate crescer mais 50k', () => {
@@ -1341,13 +1575,13 @@ test('avisa so 150k acima do piso; "Depois" adia ate crescer mais 50k', () => {
   expect(deveAvisar(LIM + 50_000, PISO, LIM, 'ocioso')).toBe(true)
 })
 
-test('deveAvisar com o ponto de compactacao: piso 30k, janela de 200K troca em 166k; 1M em 180k; limiar 300k nao passa do teto', () => {
-  expect(deveAvisar(165_000, 30_000, null, 'ocioso', 150_000, 200_000)).toBe(false)
-  expect(deveAvisar(166_000, 30_000, null, 'ocioso', 150_000, 200_000)).toBe(true)
-  expect(deveAvisar(179_000, 30_000, null, 'ocioso', 150_000, 967_000)).toBe(false)
-  expect(deveAvisar(180_000, 30_000, null, 'ocioso', 150_000, 967_000)).toBe(true)
-  expect(deveAvisar(165_000, 30_000, null, 'ocioso', 300_000, 200_000)).toBe(false)
-  expect(deveAvisar(166_000, 30_000, null, 'ocioso', 300_000, 200_000)).toBe(true)
+test('deveAvisar com o ponto de compactacao: piso 30k, janela de 200K troca em 139,6k; 1M em 180k; limiar 300k nao passa do teto', () => {
+  expect(deveAvisar(139_599, 30_000, null, 'ocioso', 150_000, 167_000)).toBe(false)
+  expect(deveAvisar(139_600, 30_000, null, 'ocioso', 150_000, 167_000)).toBe(true)
+  expect(deveAvisar(179_000, 30_000, null, 'ocioso', 150_000, 367_000)).toBe(false)
+  expect(deveAvisar(180_000, 30_000, null, 'ocioso', 150_000, 367_000)).toBe(true)
+  expect(deveAvisar(139_599, 30_000, null, 'ocioso', 300_000, 200_000)).toBe(false)
+  expect(deveAvisar(139_600, 30_000, null, 'ocioso', 300_000, 167_000)).toBe(true)
 })
 
 test('depois de um turno com contexto alto a faixa aparece e o botao pede a passagem', async ($, on) => {
@@ -1520,6 +1754,7 @@ toastMs: (number | undefined)[]
   info: { v: Record<string, unknown> } // $.session.info(): o motor real NAO traz configRoot
   env: { v: Record<string, string> } // $.process.hookEnv()
   penv: { v: Record<string, string | undefined> } // $.env.get: variaveis SYNC_RELAY_*
+  aprendido: { v: string | null } // learned.json: fresco por padrao (null = nao existe)
   zerados: Set<string> // atomos que o /clear zerou e o mod ainda nao escreveu: state.get devolve o padrao
   idFalhaNoFim: { v: boolean } // $.session.id() rejeita depois do next(e) do session.end
   idFalha: { v: boolean }
@@ -1582,6 +1817,7 @@ toastMs: [],
     info: { v: { transcriptPath: 'C:\\Users\\x\\.claude\\projects\\C--x\\abc.jsonl', platform: 'windows', isHosted: false } },
     env: { v: { CLAUDE_PID: '100' } },
     penv: { v: { SYNC_RELAY_LANG: 'pt-BR', ...o.penv } },
+    aprendido: { v: '{"v":2,"em":1}' },
   }
   on('session.usage', () => ({
     value: { startedAt: 0, context: { tokens: c.tokens.v, window: 1_000_000, percent: 18 }, rateLimits: [], cost: { usd: 0 } },
@@ -1628,6 +1864,10 @@ toastMs: [],
     if (caminho.includes('_trace-') || caminho.includes('_modo-')) {
       if (!c.escritas.has(caminho)) throw new Error('nao existe')
       return { value: c.escritas.get(caminho) }
+    }
+    if (caminho.endsWith('/learned.json')) {
+      if (c.aprendido.v === null) throw new Error('nao existe')
+      return { value: c.aprendido.v }
     }
     return { value: (globalThis as any).TXT ?? 'TEXTO-DA-PASSAGEM' }
   })
@@ -2573,7 +2813,7 @@ test('/relay status (pt-BR): trava, auto, contexto, ponto de troca com a origem 
   c.tokens.v = 182_000
   await turno($, { turnId: 't2' })
   expect(await statusCmd($)).toBe(
-    'Trava: enforce (padrão) · auto: desligado · contexto: 182k tokens · troca em 180k = piso 30k + 150k (padrão de 150k, ainda aprendendo: nenhum nível de crescimento tem 8 sessões; compactação em 967k: padrão do modelo) · passagens: C:/Users/x/AppData/Local/sync_relay/handoffs · botão: visível',
+    'Trava: enforce (padrão) · auto: desligado · contexto: 182k tokens · troca em 180k = piso 30k + 150k (padrão de 150k, ainda aprendendo: nenhum nível de crescimento tem 8 sessões; compactação em 367k: padrão do modelo) · passagens: C:/Users/x/AppData/Local/sync_relay/handoffs · botão: visível',
   )
   await $.command.run({ command: 'relay', args: 'auto' } as never)
   expect(await statusCmd($)).toMatch(/auto: ligado/)
@@ -2587,7 +2827,7 @@ test('/relay status (en) com janela de 200K: o teto de 80% do caminho aparece na
   c.tokens.v = 100_000
   await turno($, { turnId: 't2' })
   expect(await statusCmd($)).toBe(
-    'Lock: enforce (default) · auto: on · context: 100k tokens · switch at 166k = floor 30k + 136k (150k default, still learning: no growth level has 8 sessions yet; 80% of the way to compaction at 200k: model default) · handoffs: C:/Users/x/AppData/Local/sync_relay/handoffs · button: visible',
+    'Lock: enforce (default) · auto: on · context: 100k tokens · switch at 140k = floor 30k + 110k (150k default, still learning: no growth level has 8 sessions yet; 80% of the way to compaction at 167k: model default) · handoffs: C:/Users/x/AppData/Local/sync_relay/handoffs · button: visible',
   )
 })
 
@@ -2598,7 +2838,7 @@ test('/relay status: sem piso ainda diz medindo; o limiar do env aparece como D'
   expect(await statusCmd($)).toMatch(/contexto: medindo · ponto de troca: medindo \(depois da primeira resposta\) · passagens/)
   c.tokens.v = 30_000
   await turno($, { turnId: 'n1' })
-  expect(await statusCmd($)).toMatch(/troca em 35k = piso 30k \+ 5k \(SYNC_RELAY_THRESHOLD; compactação em 967k/)
+  expect(await statusCmd($)).toMatch(/troca em 35k = piso 30k \+ 5k \(SYNC_RELAY_THRESHOLD; compactação em 367k/)
 })
 
 test('/relay: argumento que nao e auto, status ou button mostra o uso (sem threshold, limiar, padrao, botao)', async ($, on) => {
@@ -3827,18 +4067,18 @@ test('remembered: session env SYNC_RELAY_AUTO beats the store', async ($, on) =>
   expect(mem.get('auto')).toBe(true)
 })
 
-test('model from the API: a 200K model switches at floor + 136k (166k), not 180k', async ($, on) => {
+test('model from the API: a 200K model switches at floor + 136k (139.6k), not 180k', async ($, on) => {
   const tokens = { v: 30_000 }
   await cfgScene($, on, { SYNC_RELAY_LANG: 'en' }, null, tokens, undefined, { modelo: 'claude-sonnet-4-6', janela: 200_000 })
-  tokens.v = 165_000
+  tokens.v = 139_599
   await $.turn.complete(TURNO)
   expect(await botaoTrocar($)).toBeUndefined()
-  tokens.v = 166_000
+  tokens.v = 139_600
   await $.turn.complete(TURNO)
   expect(await botaoTrocar($)).toBe('Switch session')
 })
 
-test('model from the API: a 1M model switches at 180k; threshold_tokens 300000 on a 200K model still stops at 166k', async ($, on) => {
+test('model from the API: a 1M model switches at 180k; threshold_tokens 300000 on a 200K model still stops at 139.6k', async ($, on) => {
   const tokens = { v: 30_000 }
   await cfgScene($, on, { SYNC_RELAY_LANG: 'en' }, null, tokens, undefined, { modelo: 'claude-opus-4-7', janela: 1_000_000 })
   tokens.v = 179_000
@@ -3853,10 +4093,10 @@ test('threshold_tokens 300000 with a 200K model: the ceiling applies', async ($,
   const tokens = { v: 30_000 }
   const env = { SYNC_RELAY_LANG: 'en', SYNC_RELAY_CONFIG: 'C:/cfg/config.json' }
   await cfgScene($, on, env, '{"threshold_tokens":300000}', tokens, undefined, { modelo: 'claude-sonnet-4-6', janela: 200_000 })
-  tokens.v = 165_000
+  tokens.v = 139_599
   await $.turn.complete(TURNO)
   expect(await botaoTrocar($)).toBeUndefined()
-  tokens.v = 166_000
+  tokens.v = 139_600
   await $.turn.complete(TURNO)
   expect(await botaoTrocar($)).toBe('Switch session')
 })
@@ -3865,10 +4105,10 @@ test('env CLAUDE_CODE_AUTO_COMPACT_WINDOW, settings autoCompactWindow and the pc
   const tokens = { v: 30_000 }
   const env: Record<string, string> = { SYNC_RELAY_LANG: 'en', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '150000' }
   await cfgScene($, on, env, null, tokens, undefined, { modelo: 'claude-opus-4-7' })
-  tokens.v = 125_000 // floor 30k + 0.8 x 120k = 126k
+  tokens.v = 99_599 // window 150k: C = 117k, floor 30k + 0.8 x 87k = 99.6k
   await $.turn.complete(TURNO)
   expect(await botaoTrocar($)).toBeUndefined()
-  tokens.v = 126_000
+  tokens.v = 99_600
   await $.turn.complete(TURNO)
   expect(await botaoTrocar($)).toBe('Switch session')
 })
@@ -3880,6 +4120,30 @@ test('settings.json of CLAUDE_CONFIG_DIR: autoCompactWindow read; broken file ig
   tokens.v = 126_000
   await $.turn.complete(TURNO)
   expect(new Set(c.cfgLidos)).toEqual(new Set(['D:/cc/settings.json']))
+  expect(await botaoTrocar($)).toBe('Switch session')
+})
+
+test('settings.json modelSettings.<model>.autoCompactWindow moves the compaction point; nothing saved or "auto" keeps the 400k default', async ($, on) => {
+  const tokens = { v: 30_000 }
+  const env: Record<string, string> = { SYNC_RELAY_LANG: 'en', CLAUDE_CONFIG_DIR: 'D:/cc' }
+  await cfgScene($, on, env, null, tokens, undefined, { modelo: 'claude-opus-4-7', settings: '{"modelSettings":{"claude-opus-4-7":{"autoCompactWindow":150000}}}' })
+  tokens.v = 99_599
+  await $.turn.complete(TURNO)
+  expect(await botaoTrocar($)).toBeUndefined()
+  tokens.v = 99_600
+  await $.turn.complete(TURNO)
+  expect(await botaoTrocar($)).toBe('Switch session')
+})
+
+test('settings.json with only effortLevel in modelSettings (after Apply on the /autocompact screen): 400k - 33k, not 967k', async ($, on) => {
+  const tokens = { v: 82_267 }
+  const env: Record<string, string> = { SYNC_RELAY_LANG: 'en', CLAUDE_CONFIG_DIR: 'D:/cc', SYNC_RELAY_CONFIG: 'C:/cfg/config.json' }
+  await cfgScene($, on, env, '{"threshold_tokens":400000}', tokens, undefined, { modelo: 'claude-opus-4-7', settings: '{"modelSettings":{"claude-opus-4-7":{"effortLevel":"high"}}}' })
+  tokens.v = 310_052 // floor 82267 + min(400k, 0.8 x (367k - 82267)) = 310053
+  await $.turn.complete(TURNO)
+  expect(await botaoTrocar($)).toBeUndefined()
+  tokens.v = 310_053
+  await $.turn.complete(TURNO)
   expect(await botaoTrocar($)).toBe('Switch session')
 })
 
@@ -4040,7 +4304,7 @@ async function statusDe($: any, on: any, cfg: string | null, learned: string | u
 
 test('B4 /relay status says where D came from: learned (with the measured handoff cost)', async ($, on) => {
   const t = await statusDe($, on, null, APRENDIDO(110_000))
-  expect(t).toContain('switch at 140k = floor 30k + 110k (learned from 23 sessions; compaction at 967k: model default)')
+  expect(t).toContain('switch at 140k = floor 30k + 110k (learned from 23 sessions; compaction at 367k: model default)')
   expect(t).toContain(' · handoff cost measured: +12k of input in the first turns over 5 handoffs (+3.5 reads per handoff)')
 })
 test('B4 status: learned without any handoff in the history says it is not counted', async ($, on) => {
@@ -4058,7 +4322,7 @@ test('B4 status: threshold_tokens in the config', async ($, on) => {
 })
 test('B4 status (pt-BR) learned', async ($, on) => {
   const t = await statusDe($, on, null, APRENDIDO(110_000), { ...ENV_EN, SYNC_RELAY_LANG: 'pt-BR' })
-  expect(t).toContain('troca em 140k = piso 30k + 110k (aprendido de 23 sessões; compactação em 967k: padrão do modelo)')
+  expect(t).toContain('troca em 140k = piso 30k + 110k (aprendido de 23 sessões; compactação em 367k: padrão do modelo)')
   expect(t).toContain('custo da passagem medido: +12k de entrada nos primeiros turnos em 5 passagens')
 })
 
@@ -4070,4 +4334,61 @@ test('/relay learn sends the message "relay learn" (the core hook answers it)', 
   expect(c.toasts).toEqual([])
   expect(c.enviados).toEqual(['relay learn'])
   expect(r.text).toContain('Reading your history')
+})
+
+// ---------- calcular ao ativar: learned.json ausente, velho ou v1 pede o "relay learn" ----------
+
+test('aprendidoPrecisaRefazer: ausente, quebrado, v1, sem em ou com mais de um dia pedem; v2 fresco nao', () => {
+  const agora = 1_000_000_000_000 // ms
+  expect(aprendidoPrecisaRefazer(null, agora)).toBe(true)
+  expect(aprendidoPrecisaRefazer('{broken', agora)).toBe(true)
+  expect(aprendidoPrecisaRefazer('{"v":1,"em":999999999,"claude":{"d":30000,"n":45}}', agora)).toBe(true)
+  expect(aprendidoPrecisaRefazer('{"v":2}', agora)).toBe(true)
+  expect(aprendidoPrecisaRefazer('{"v":2,"em":999900000}', agora)).toBe(true) // 100000 s: older than a day
+  expect(aprendidoPrecisaRefazer('{"v":2,"em":999990000}', agora)).toBe(false) // 10000 s
+  expect(aprendidoPrecisaRefazer('{"v":2,"em":1000000500}', agora)).toBe(false) // clock skew: not stale
+})
+
+async function ativarComAprendido($: any, on: any, aprendido: string | null, args = 'auto') {
+  const c = await auto($, on, { ligado: false, penv: { SYNC_RELAY_LANG: 'en' } })
+  c.aprendido.v = aprendido
+  await $.command.run({ command: 'relay', args } as never)
+  await c.relogio.advance(200)
+  await c.relogio.settle()
+  return c
+}
+
+test('/relay auto (ligar): learned.json ausente manda o "relay learn"', async ($, on) => {
+  expect((await ativarComAprendido($, on, null)).enviados).toContain('relay learn')
+})
+test('/relay auto (ligar): learned.json v1 (o instalado regravou v1) manda o "relay learn"', async ($, on) => {
+  expect((await ativarComAprendido($, on, '{"v":1,"em":1,"claude":{"d":30000,"n":45}}')).enviados).toContain('relay learn')
+})
+test('/relay auto (ligar): learned.json v2 fresco nao manda nada', async ($, on) => {
+  expect((await ativarComAprendido($, on, '{"v":2,"em":1}')).enviados).not.toContain('relay learn')
+})
+test('/relay auto (desligar) nao calcula', async ($, on) => {
+  const c = await auto($, on, { ligado: true, penv: { SYNC_RELAY_LANG: 'en' } })
+  c.aprendido.v = null
+  await $.command.run({ command: 'relay', args: 'auto' } as never)
+  await c.relogio.advance(200)
+  await c.relogio.settle()
+  expect(c.enviados).not.toContain('relay learn')
+})
+test('/relay manual (sem argumento): learned.json ausente manda o "relay learn"', async ($, on) => {
+  expect((await ativarComAprendido($, on, null, '')).enviados).toContain('relay learn')
+})
+
+test('R5: com threshold_tokens no config, ligar o auto avisa que o valor do config manda', async ($, on) => {
+  const env = { SYNC_RELAY_LANG: 'en', SYNC_RELAY_CONFIG: 'C:/cfg/config.json' }
+  await cfgScene($, on, env, '{"threshold_tokens":400000}', { v: 30_000 }, undefined, { modelo: 'claude-opus-4-7' })
+  const r = (await $.command.run({ command: 'relay', args: 'auto' } as never)) as any
+  expect(r.text).toContain('threshold_tokens in the config (400k) sets the switch point')
+  expect(r.text).toContain('delete it')
+})
+test('R5: sem threshold_tokens, ligar o auto nao avisa do config', async ($, on) => {
+  const env = { SYNC_RELAY_LANG: 'en', SYNC_RELAY_CONFIG: 'C:/cfg/config.json' }
+  await cfgScene($, on, env, '{"lang":"en"}', { v: 30_000 }, undefined, { modelo: 'claude-opus-4-7' })
+  const r = (await $.command.run({ command: 'relay', args: 'auto' } as never)) as any
+  expect(r.text).not.toContain('threshold_tokens')
 })

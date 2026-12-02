@@ -32,7 +32,7 @@ It is one plugin now: a single uninstall removes the hooks and the mod.
 Version 0.3.0 changes some plugin IDs. Plan the switch between sessions so you can confirm which hooks are active before the next turn.
 
 1. Back up the Relay config and handoff folder, the Claude settings for the installed scope, and the Codex profile's `config.toml` and `hooks.json` if present. Record the old selector, scope and version from `claude plugin list --json` or `codex plugin list --json`. Keep the old package available if you may need to roll back.
-2. Disable or remove the old plugin from its recorded scope if its ID changes. If both old selectors are installed, handle both. In Claude Code, an existing `sync-relay@sync-relay` installation keeps its ID and can be updated in place. If you installed the earlier local build as `sync_relay@sync_relay` in Claude Code, uninstall it and reinstall as `sync-relay@sync-relay`. The removal commands below use the user scope for Claude. Add `--scope project` or `--scope local` when the listing shows that scope.
+2. Disable or remove the old plugin from its recorded scope if its ID changes. If both old selectors are installed, handle both. In Claude Code, an existing `sync-relay@sync-relay` installation keeps its ID and can be updated in place. If you installed the earlier local build as `sync_relay@sync_relay` in Claude Code, uninstall it with `claude plugin uninstall sync_relay@sync_relay --keep-data` and reinstall as `sync-relay@sync-relay`. The removal commands below use the user scope for Claude. Add `--scope project` or `--scope local` when the listing shows that scope.
 
    | Old installation source | Exact old selector | Claude Code removal | Codex removal |
    |---|---|---|---|

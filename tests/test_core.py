@@ -1406,12 +1406,12 @@ class Stop(Limpo):
             side = {"type": "assistant", "isSidechain": True, "message": {"usage": {
                 "input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 900000}}}
             alto = transcript_claude(t, "alto", [10000, 160000], [side])
-            baixo = transcript_claude(t, "baixo", [10000, 140000], [side])
+            baixo = transcript_claude(t, "baixo", [10000, 130000], [side])
             unico = transcript_claude(t, "unico", [160000])
             msg = rodar("claude", {**STOP, "transcript_path": alto}, CLI)["systemMessage"]
             self.assertIn("160k", msg)
             self.assertIn("+150k", msg)
-            self.assertIn("switch point (160k)", msg)  # floor 10k + min(150k, 0.8 x (200k - 10k)): unknown model = 200K window
+            self.assertIn("switch point (135k)", msg)  # floor 10k + min(150k, 0.8 x (167k - 10k)): unknown model = 200K window, C = 167k
             self.assertIn("Type relay (or /relay on Claude Code)", msg)  # the word works without the band and on Codex
             self.assertNotIn("Type: handoff", msg)
             self.assertIsNone(rodar("claude", {**STOP, "transcript_path": baixo}, CLI))
@@ -1476,18 +1476,18 @@ class PontoDeTroca(Limpo):  # v0.1.1: switch = floor + min(D, 0.8 x (C - floor))
     def test_exemplos_do_dono(self):  # floor 30k
         por = {k["name"]: k["switch"] for k in self.CASOS}
         self.assertEqual(por["claude_1m_opus_4_7"], 180000)
-        self.assertEqual(por["claude_200k_sonnet_4_6"], 166000)
+        self.assertEqual(por["claude_200k_sonnet_4_6"], 139600)
         self.assertEqual(por["codex_limit_120k"], 102000)
         self.assertEqual(por["codex_no_limit"], 180000)
-        self.assertEqual(por["threshold_300k_claude_200k"], 166000)
+        self.assertEqual(por["threshold_300k_claude_200k"], 139600)
 
     def stop(self, cli, caminho, env=None, cfg=None):
         return rodar(cli, {**STOP, "transcript_path": caminho}, {**CLI, **(env or {})}, cfg)
 
-    def test_stop_claude_pelo_modelo_do_transcript(self):  # floor 30k: 1M model switches at 180k, 200K model at 166k
+    def test_stop_claude_pelo_modelo_do_transcript(self):  # floor 30k: 1M model switches at 180k, 200K model at 139.6k
         with tempfile.TemporaryDirectory() as t:
             for modelo, total, avisa in (("claude-opus-4-7", 170000, False), ("claude-opus-4-7", 180000, True),
-                                         ("claude-sonnet-4-6", 165000, False), ("claude-sonnet-4-6", 166000, True),
+                                         ("claude-sonnet-4-6", 139599, False), ("claude-sonnet-4-6", 139600, True),
                                          ("claude-sonnet-4-6[1m]", 166000, False)):
                 tr = modelo_claude(t, "m-%s-%d" % (modelo[-6:], total), [30000, total], modelo)
                 r = self.stop("claude", tr)
@@ -1495,9 +1495,9 @@ class PontoDeTroca(Limpo):  # v0.1.1: switch = floor + min(D, 0.8 x (C - floor))
             tr = modelo_claude(t, "m1", [30000, 180000], "claude-opus-4-7")
             self.assertIn("switch point (180k)", self.stop("claude", tr)["systemMessage"])
             # threshold_tokens 300000 with a 200K model: the ceiling still applies
-            tr = modelo_claude(t, "m2", [30000, 166000], "claude-sonnet-4-6")
+            tr = modelo_claude(t, "m2", [30000, 139600], "claude-sonnet-4-6")
             self.assertIsNotNone(self.stop("claude", tr, cfg={"threshold_tokens": 300000}))
-            tr = modelo_claude(t, "m3", [30000, 165000], "claude-sonnet-4-6")
+            tr = modelo_claude(t, "m3", [30000, 139599], "claude-sonnet-4-6")
             self.assertIsNone(self.stop("claude", tr, cfg={"threshold_tokens": 300000}))
 
     def test_stop_claude_com_env_e_settings(self):
@@ -1515,7 +1515,7 @@ class PontoDeTroca(Limpo):  # v0.1.1: switch = floor + min(D, 0.8 x (C - floor))
                 tr2 = modelo_claude(t, "inf" + bruto[-3:], [30000, 180000], "claude-opus-4-7")
                 self.assertIn("switch point (180k)", self.stop("claude", tr2, {"CLAUDE_CONFIG_DIR": str(cc)})["systemMessage"], bruto)
             self.assertIsNotNone(self.stop("claude", tr, {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "150000"}))
-            self.assertIsNone(self.stop("claude", tr, {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "100"}))  # 967k: still 180k
+            self.assertIsNone(self.stop("claude", tr, {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "100"}))  # 400k window: still 180k
 
     def test_stop_codex_com_config_toml(self):  # floor 30k: limit 120k -> 102k; none -> 180k
         with tempfile.TemporaryDirectory() as t:

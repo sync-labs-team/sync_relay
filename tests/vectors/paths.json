@@ -415,7 +415,7 @@
     ]
   ],
   "compaction_cases": {
-    "_comment": "Switch point = floor + min(D, 0.8 x (C - floor)); D = threshold (default 150000); if C - floor <= 0, floor + D. C (Claude): env CLAUDE_CODE_AUTO_COMPACT_WINDOW (>=100000), else settings autoCompactWindow (number >=100000), else the model window (1M ids: [1m] suffix, Fable, Sonnet >=5, Haiku >=5.5, Opus >=4.7 -> 967000; else 200000; CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200000), then x CLAUDE_AUTOCOMPACT_PCT_OVERRIDE/100 (1 to 100). C (Codex): model_auto_compact_token_limit from config.toml, else none. origem: env, settings, model, codex-config, none; '+pct' when the override applied. The band (Claude only) skips the codex cases.",
+    "_comment": "Switch point = floor + min(D, 0.8 x (C - floor)); D = threshold (default 150000); if C - floor <= 0, floor + D. C (Claude) = window - 33000 (compaction fires at window - min(maxOutput, 20000) - 13000). Window: env CLAUDE_CODE_AUTO_COMPACT_WINDOW (>=100000), else settings modelSettings.<model id without [1m] or date suffix>.autoCompactWindow (number >=100000 is explicit; \"auto\" = the model default), else settings autoCompactWindow (number >=100000), else the model default: 1M models (1M ids: [1m] suffix, Fable, Sonnet >=5, Haiku >=5.5, Opus >=4.7) get the \"auto\" window of 400000 (Claude Code 2.1.334 serves it by a remote flag; nothing saved by /autocompact means auto), else 200000; CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200000. With CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (1 to 100): C = min((window - 20000) x pct / 100, window - 33000). C (Codex): model_auto_compact_token_limit from config.toml, else none. origem: env, settings, model, codex-config, none; '+pct' when the override applied. The band (Claude only) skips the codex cases.",
     "cases": [
       {
         "name": "claude_1m_opus_4_7",
@@ -426,7 +426,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -439,9 +439,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "codex_limit_120k",
@@ -478,9 +478,9 @@
         "codex_limit": null,
         "threshold": 300000,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "threshold_100k_claude_1m",
@@ -491,7 +491,7 @@
         "codex_limit": null,
         "threshold": 100000,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 130000
       },
@@ -506,7 +506,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 500000,
+        "c": 467000,
         "origem": "env",
         "switch": 180000
       },
@@ -521,9 +521,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "env_window_junk_ignored",
@@ -536,9 +536,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "env_beats_settings",
@@ -553,7 +553,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 300000,
+        "c": 267000,
         "origem": "env",
         "switch": 180000
       },
@@ -568,9 +568,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 150000,
+        "c": 117000,
         "origem": "settings",
-        "switch": 126000
+        "switch": 99600
       },
       {
         "name": "settings_window_not_a_number_ignored",
@@ -583,7 +583,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -593,12 +593,12 @@
         "model": "claude-opus-4-7",
         "env": {},
         "settings": {
-          "autoCompactWindow": 1e400
+          "autoCompactWindow": Infinity
         },
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -613,7 +613,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -628,9 +628,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 96700,
+        "c": 38000,
         "origem": "model+pct",
-        "switch": 83360
+        "switch": 36400
       },
       {
         "name": "pct_override_0_ignored",
@@ -643,7 +643,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -658,7 +658,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -674,9 +674,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 150000,
+        "c": 140000,
         "origem": "env+pct",
-        "switch": 126000
+        "switch": 118000
       },
       {
         "name": "disable_1m_forces_200k",
@@ -689,9 +689,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "suffix_1m",
@@ -702,7 +702,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -715,7 +715,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -728,7 +728,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -741,7 +741,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -754,7 +754,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -767,9 +767,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "haiku_4_5_200k",
@@ -780,9 +780,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "opus_4_6_200k",
@@ -793,9 +793,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "opus_4_8_dated_1m",
@@ -806,7 +806,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -819,7 +819,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 967000,
+        "c": 367000,
         "origem": "model",
         "switch": 180000
       },
@@ -832,9 +832,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "unknown_model_200k",
@@ -845,9 +845,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "no_model_200k",
@@ -858,9 +858,9 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 30000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
-        "switch": 166000
+        "switch": 139600
       },
       {
         "name": "compaction_below_floor_no_cap",
@@ -871,7 +871,7 @@
         "codex_limit": null,
         "threshold": null,
         "floor": 250000,
-        "c": 200000,
+        "c": 167000,
         "origem": "model",
         "switch": 400000
       },
@@ -887,6 +887,240 @@
         "c": 20000,
         "origem": "codex-config",
         "switch": 180000
+      },
+      {
+        "name": "nothing_saved_1m_model_is_auto_400k",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": null,
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_1m_explicit",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 1000000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 967000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_auto",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": "auto"
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_beats_top_level",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 1000000
+            }
+          },
+          "autoCompactWindow": 500000
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 967000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "top_level_500k_only",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "autoCompactWindow": 500000
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 467000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_for_another_model",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-sonnet-5-5": {
+              "autoCompactWindow": 1000000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_key_matches_1m_suffix",
+        "cli": "claude",
+        "model": "claude-opus-5-5[1m]",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 1000000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 967000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_key_matches_dated_id",
+        "cli": "claude",
+        "model": "claude-opus-5-5-20270101",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 300000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 267000,
+        "origem": "settings",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_below_100k_ignored",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 99999
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_string_number_ignored",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": "150000"
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "model_setting_true_ignored",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": true
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 367000,
+        "origem": "model",
+        "switch": 180000
+      },
+      {
+        "name": "env_beats_model_setting",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {
+          "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"
+        },
+        "settings": {
+          "modelSettings": {
+            "claude-opus-5-5": {
+              "autoCompactWindow": 1000000
+            }
+          }
+        },
+        "codex_limit": null,
+        "threshold": null,
+        "floor": 30000,
+        "c": 267000,
+        "origem": "env",
+        "switch": 180000
+      },
+      {
+        "name": "auto_400k_floor_82267_d_400k",
+        "cli": "claude",
+        "model": "claude-opus-5-5",
+        "env": {},
+        "settings": null,
+        "codex_limit": null,
+        "threshold": 400000,
+        "floor": 82267,
+        "c": 367000,
+        "origem": "model",
+        "switch": 310053
       }
     ]
   },

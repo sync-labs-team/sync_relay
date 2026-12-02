@@ -113,7 +113,7 @@ They win over the file, but not over a mode you set with `/relay off|remind|on` 
 
 The names `SYNCLABS_RELAY_MODE`, `SYNCLABS_RELAY_LANG`, `SYNCLABS_RELAY_CONFIG`, `SYNCLABS_RELAY_THRESHOLD` and `SYNCLABS_RELAY_AUTO` (and the old band names) still work when the `SYNC_RELAY_*` one is not set. You get one notice per session that they go away in 0.4.0.
 
-The switch point also reads, from Claude Code: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `autoCompactWindow` in its settings, `CLAUDE_CODE_DISABLE_1M_CONTEXT` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`; from Codex: `model_auto_compact_token_limit` in `config.toml`.
+The switch point also reads, from Claude Code: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `modelSettings.<model>.autoCompactWindow` (what `/autocompact` saves) and `autoCompactWindow` in its settings, `CLAUDE_CODE_DISABLE_1M_CONTEXT` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (nothing saved on a 1M model means the 400k `auto` window; compaction fires 33k before the window ends); from Codex: `model_auto_compact_token_limit` in `config.toml`.
 
 ## Example
 

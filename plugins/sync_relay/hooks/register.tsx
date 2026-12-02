@@ -126,7 +126,8 @@ type Env = Record<string, string | undefined>
 
 // ---- switch point (same rule as the core script: tests/vectors/paths.json locks both)
 const JANELA_200K = 200_000
-const JANELA_1M = 967_000 // auto-compaction point of a 1M window (doc: model-config)
+const JANELA_AUTO = 400_000 // shortcut: the "auto" window of 1M models in Claude Code 2.1.334 comes from a remote flag (300k-1M); read it from the mod (autoCompactThreshold) when measured
+const FOLGA_COMPACTACAO = 33_000 // compaction fires at window - min(maxOutput, 20000) - 13000
 const JANELA_MIN = 100_000 // CLAUDE_CODE_AUTO_COMPACT_WINDOW and autoCompactWindow: the doc's minimum
 const MIN_1M: Record<string, [number, number]> = { opus: [4, 7], sonnet: [5, 0], haiku: [5, 5] } // first version with the 1M window by default
 const FAMILIA = /(opus|sonnet|haiku)-(\d{1,2})(?:[-.](\d{1,2}))?(?![0-9])/ // a date suffix is not a minor
@@ -148,28 +149,51 @@ function inteiro(v: unknown, min: number, max = Infinity, texto = true): number 
   return n !== null && n >= min && n <= max ? n : null
 }
 
+/** Model id as /autocompact keys it: lower case, no [1m] suffix, no date suffix. */
+const chaveModelo = (m: unknown): string | null => (typeof m === 'string' ? m.toLowerCase().replace('[1m]', '').replace(/-\d{8}$/, '') : null)
+
+/** Window saved in settings.json: modelSettings.<model>.autoCompactWindow (number >= 100000, or "auto" = the model default), else the top-level autoCompactWindow; null when nothing usable. */
+function janelaSettings(modelo: string | undefined, settings: unknown): number | 'auto' | null {
+  if (settings === null || typeof settings !== 'object') return null
+  const s = settings as Record<string, unknown>
+  const chave = chaveModelo(modelo)
+  const porModelo = s.modelSettings
+  if (chave && porModelo !== null && typeof porModelo === 'object') {
+    for (const [k, v] of Object.entries(porModelo)) {
+      const a = v !== null && typeof v === 'object' && chaveModelo(k) === chave ? (v as Record<string, unknown>).autoCompactWindow : undefined
+      if (a === 'auto') return 'auto'
+      const n = inteiro(a, JANELA_MIN, Infinity, false)
+      if (n !== null) return n
+    }
+  }
+  return inteiro(s.autoCompactWindow, JANELA_MIN, Infinity, false)
+}
+
 /**
  * Claude Code's auto-compaction point C and where it came from (origem: env, settings, model; '+pct' when
- * CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, 1 to 100, lowered it): env CLAUDE_CODE_AUTO_COMPACT_WINDOW, else settings
- * `autoCompactWindow`, else the model's window (CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200K). The window the API
+ * CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, 1 to 100, lowered it). C = window - 33000. Window: env CLAUDE_CODE_AUTO_COMPACT_WINDOW, else settings
+ * modelSettings.<model>.autoCompactWindow ("auto" = the model default), else settings `autoCompactWindow`, else the model default:
+ * 400000 on a 1M model (what /autocompact "auto" means; nothing saved is the same), 200000 otherwise (CLAUDE_CODE_DISABLE_1M_CONTEXT=1
+ * forces 200K). With the pct override: C = min((window - 20000) x pct / 100, window - 33000). The window the API
  * reports (janelaApi) upgrades only a model id the table does not know (an alias such as "opus").
  */
 export function compactacao(modelo: string | undefined, env: Env, settings: unknown, janelaApi?: number): { c: number; origem: string } {
-  let c = inteiro(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, JANELA_MIN)
+  let w: number | 'auto' | null = inteiro(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, JANELA_MIN)
   let origem = 'env'
-  if (c === null) {
-    c = inteiro(settings !== null && typeof settings === 'object' ? (settings as Record<string, unknown>).autoCompactWindow : undefined, JANELA_MIN, Infinity, false)
+  if (w === null) {
+    w = janelaSettings(modelo, settings)
     origem = 'settings'
   }
-  if (c === null) {
+  if (w === null || w === 'auto') {
     const m = (modelo ?? '').toLowerCase()
     const conhecido = FAMILIA.test(m) || m.includes('fable') || m.includes('[1m]')
     const grande = env.CLAUDE_CODE_DISABLE_1M_CONTEXT !== '1' && (janela1m(modelo) || (!conhecido && (janelaApi ?? 0) >= 1_000_000))
-    c = grande ? JANELA_1M : JANELA_200K
+    w = grande ? JANELA_AUTO : JANELA_200K
     origem = 'model'
   }
+  const c = w - FOLGA_COMPACTACAO
   const pct = inteiro(env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, 1, 100)
-  return pct === null ? { c, origem } : { c: Math.floor((c * pct) / 100), origem: origem + '+pct' }
+  return pct === null ? { c, origem } : { c: Math.min(Math.floor(((w - 20_000) * pct) / 100), c), origem: origem + '+pct' }
 }
 
 /** Context (tokens) where the switch is due: floor + min(D, 0.8 x (C - floor)); without a usable C: floor + D. */
@@ -210,6 +234,19 @@ export function limiarAprendido(txt: string, cli = 'claude'): Aprendido | null {
     return { d: e.d, n: e.n, fonte: typeof e.fonte === 'string' ? e.fonte : undefined, xpost: num(e.xpost), nx: num(e.nx), xr: num(e.xr) }
   } catch {
     return null
+  }
+}
+
+const APRENDIDO_VELHO_MS = 86_400_000 // shortcut: one day, a fixed age; make it the 'em' of the last history change when a re-read per turn is cheap
+
+/** True when learned.json cannot serve the switch point: missing or broken, not version 2, no `em` (when the core wrote it, in seconds) or older than a day. */
+export function aprendidoPrecisaRefazer(txt: string | null, agoraMs: number): boolean {
+  if (txt === null) return true
+  try {
+    const j = JSON.parse(txt.replace(/^\uFEFF/, ''))
+    return j === null || typeof j !== 'object' || j.v !== VERSAO_APRENDIDO || typeof j.em !== 'number' || !Number.isFinite(j.em) || agoraMs - j.em * 1000 > APRENDIDO_VELHO_MS
+  } catch {
+    return true
   }
 }
 
@@ -461,6 +498,7 @@ export const MSG = {
     origLearning: '150k default, still learning: no growth level has 8 sessions yet',
     origFixed: '150k fixed: "adaptive" is false',
     origConfig: 'threshold_tokens in the config',
+    thresholdWins: 'threshold_tokens in the config ({0}k) sets the switch point, so the learned one does not apply: delete it from the config to use the learned value.',
     origBandEnv: 'SYNC_RELAY_THRESHOLD',
     learnedInfo: 'handoff cost measured: +{0}k of input in the first turns over {1} handoffs (+{2} reads per handoff)',
     learnedInfoNone: 'handoff cost: no handoff in your history yet, so it is not counted',
@@ -541,6 +579,7 @@ export const MSG = {
     origLearning: 'padrão de 150k, ainda aprendendo: nenhum nível de crescimento tem 8 sessões',
     origFixed: 'fixo em 150k: "adaptive" é false',
     origConfig: 'threshold_tokens do config',
+    thresholdWins: 'threshold_tokens no config ({0}k) define o ponto de troca, então o aprendido não vale: apague-o do config para usar o aprendido.',
     origBandEnv: 'SYNC_RELAY_THRESHOLD',
     learnedInfo: 'custo da passagem medido: +{0}k de entrada nos primeiros turnos em {1} passagens (+{2} leituras por passagem)',
     learnedInfoNone: 'custo da passagem: nenhuma passagem no seu histórico ainda, então não entra na conta',
@@ -621,6 +660,7 @@ export const MSG = {
     origLearning: 'predeterminado de 150k, aún aprendiendo: ningún nivel de crecimiento tiene 8 sesiones',
     origFixed: 'fijo en 150k: "adaptive" es false',
     origConfig: 'threshold_tokens de la configuración',
+    thresholdWins: 'threshold_tokens en la configuración ({0}k) define el punto de cambio, así que el aprendido no vale: bórralo de la configuración para usar el aprendido.',
     origBandEnv: 'SYNC_RELAY_THRESHOLD',
     learnedInfo: 'costo del relevo medido: +{0}k de entrada en los primeros turnos en {1} relevos (+{2} lecturas por relevo)',
     learnedInfoNone: 'costo del relevo: aún no hay ningún relevo en tu historial, así que no entra en la cuenta',
@@ -1182,16 +1222,44 @@ async function guardarAuto($: Engine, valor: boolean): Promise<void> {
   else await $.store.set('auto', valor)
 }
 
+/**
+ * The core hook of the CLI answers the message `relay learn` (reads the history, no model turn); the band cannot run Python itself.
+ * The host refuses a submit made inside a command.run hook (it would wait on the turn the hook holds): a timer sends it after.
+ */
+function pedirAprendizado($: Engine): void {
+  depois($, 100, () => {
+    void $.prompt.submit({ text: 'relay learn', asUser: true }).catch(() => undefined) // refused: the person can type relay learn
+  })
+}
+
+/**
+ * "Calculate on activation": with the learned point in use (`adaptive` not false) and learned.json missing, old or in the old version,
+ * asks the core to learn now. Returns the warning when threshold_tokens in the config is the one that rules (the learned point would not apply); '' otherwise.
+ */
+async function calcularAoAtivar($: Engine): Promise<string> {
+  const amb = await ambiente($).catch((): Ambiente | null => null)
+  if (amb === null || amb.config.adaptive === false) return ''
+  const arq = arquivoAprendido(amb.windows, amb.env, amb.home === null ? null : amb.windows ? amb.home.replaceAll('/', '\\') : amb.home)
+  if (arq !== null) {
+    const txt = await Promise.resolve()
+      .then(async () => String(await $.fs.read(arq)))
+      .catch(() => null)
+    if (aprendidoPrecisaRefazer(txt, await $.clock.now())) pedirAprendizado($)
+  }
+  return amb.config.threshold === undefined ? '' : tx('thresholdWins', Math.round(amb.config.threshold / 1000))
+}
+
 /** origem vai para o rastro: no motor real o auto ja mudou sem se saber por onde (botao, comando ou apresentacao). */
-async function alternarAuto($: Engine, origem: string): Promise<boolean> {
+async function alternarAuto($: Engine, origem: string): Promise<{ novo: boolean; aviso: string }> {
   const novo = !(await read($, auto))
   await guardarAuto($, novo)
   rastro($, `auto ${novo ? 'desligado -> ligado' : 'ligado -> desligado'} (${origem})`)
   // Desligou no meio da contagem: ela nao vale mais (nao adia: so deixou de ser automatica).
   if (!novo && (await read($, fase)) === 'contando') await ocioso($, undefined, 'auto desligado')
-  $.ui.toast(`${novo ? tx('autoOn') : tx('autoOff')}${soSessao()}`)
+  const aviso = novo ? await calcularAoAtivar($) : ''
+  $.ui.toast(`${novo ? tx('autoOn') : tx('autoOff')}${soSessao()}${aviso ? ' ' + aviso : ''}`)
   await indicar($)
-  return novo
+  return { novo, aviso }
 }
 
 /** Esconde ou mostra o botao fixo e lembra a escolha no store (vale em todas as sessoes; o config.json so define o comeco). */
@@ -1382,18 +1450,14 @@ export const register: Register = on => {
     await carregar($, 'comando')
     const arg = e.args.trim().toLowerCase()
     if (arg === 'auto') {
-      const novo = await alternarAuto($, 'comando')
-      return { text: `${novo ? tx('autoOn') : tx('autoOff')}.${soSessao()}` }
+      const { novo, aviso } = await alternarAuto($, 'comando')
+      return { text: `${novo ? tx('autoOn') : tx('autoOff')}.${soSessao()}${aviso ? ' ' + aviso : ''}` }
     }
     if (arg === 'button') return { text: await alternarBotao($, 'comando') }
     if (arg === 'status') return { text: await textoStatus($) }
     if (arg === 'off' || arg === 'remind' || arg === 'on') return { text: await definirModo($, arg) }
     if (arg === 'learn') {
-      // The core hook of the CLI answers the message `relay learn` (reads the history, no model turn); the band cannot run Python itself.
-      // The host refuses a submit made inside a command.run hook (it would wait on the turn the hook holds): a timer sends it after.
-      depois($, 100, () => {
-        void $.prompt.submit({ text: 'relay learn', asUser: true }).catch(() => undefined) // refused: the person can type relay learn
-      })
+      pedirAprendizado($)
       return { text: tx('learnStarted') }
     }
     if (arg !== '') return { text: tx('usage') }
@@ -1401,8 +1465,9 @@ export const register: Register = on => {
     if (f === 'pronta') return { text: tx('alreadySaved', await arquivo($)) }
     if (f === 'escrevendo') return { text: tx('alreadyWriting') }
     if (f === 'aguardando') return { text: tx('alreadyWaiting') }
+    const aviso = await calcularAoAtivar($)
     void (f === 'contando' ? agora($) : trocar($))
-    return { text: tx('started') }
+    return { text: tx('started') + (aviso ? ' ' + aviso : '') }
   })
 
   // Only the person's message (origin composer) cancels; the band's own "relay" does not pass through this hook.

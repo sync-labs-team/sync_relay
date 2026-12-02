@@ -123,7 +123,8 @@ MAX_HANDOFF_SUMMARY = 1200
 SUMMARY_START = "<!-- sync-relay-summary -->"
 SUMMARY_END = "<!-- /sync-relay-summary -->"
 JANELA_200K = 200000
-JANELA_1M = 967000  # auto-compaction point of a 1M window (doc: model-config)
+JANELA_AUTO = 400000  # shortcut: the "auto" window of 1M models in Claude Code 2.1.334 comes from a remote flag (300k-1M); read it from the mod (autoCompactThreshold) when measured
+FOLGA_COMPACTACAO = 33000  # compaction fires at window - min(maxOutput, 20000) - 13000
 JANELA_MIN = 100000  # CLAUDE_CODE_AUTO_COMPACT_WINDOW and autoCompactWindow: the doc's minimum
 MIN_1M = {"opus": (4, 7), "sonnet": (5, 0), "haiku": (5, 5)}  # first version with the 1M window by default
 
@@ -834,21 +835,43 @@ def _inteiro(v, minimo, maximo=None, texto=True):
     return v if v is not None and v >= minimo and (maximo is None or v <= maximo) else None
 
 
+def _chave_modelo(m):
+    """Model id as /autocompact keys it: lower case, no [1m] suffix, no date suffix."""
+    return re.sub(r"-\d{8}$", "", str(m).lower().replace("[1m]", "")) if isinstance(m, str) else None
+
+
+def _janela_settings(modelo, settings):
+    """Window saved in settings.json: modelSettings.<model>.autoCompactWindow (number >= 100000, or "auto" = the model default),
+    else the top-level autoCompactWindow (number >= 100000); None when nothing usable."""
+    if not isinstance(settings, dict):
+        return None
+    por_modelo, chave = settings.get("modelSettings"), _chave_modelo(modelo)
+    if chave and isinstance(por_modelo, dict):
+        for k, v in por_modelo.items():
+            a = v.get("autoCompactWindow") if isinstance(v, dict) and _chave_modelo(k) == chave else None
+            if a == "auto" or _inteiro(a, JANELA_MIN, texto=False) is not None:
+                return a if a == "auto" else _inteiro(a, JANELA_MIN, texto=False)
+    return _inteiro(settings.get("autoCompactWindow"), JANELA_MIN, texto=False)
+
+
 def compactacao(cli, modelo, env, settings, codex_limite):
     """(C, origin): the CLI's auto-compaction point in tokens, or (None, 'none'). Origin: env, settings, model,
     codex-config, none; '+pct' when CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (1-100, it only lowers) applied.
-    Claude: env CLAUDE_CODE_AUTO_COMPACT_WINDOW, else settings `autoCompactWindow`, else the model's window
-    (CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200K). Codex: `model_auto_compact_token_limit` of config.toml."""
+    Claude: C = window - 33000. Window: env CLAUDE_CODE_AUTO_COMPACT_WINDOW, else settings modelSettings.<model>.autoCompactWindow
+    ("auto" = the model default), else settings autoCompactWindow, else the model default: 400000 on a 1M model (what /autocompact "auto"
+    means; nothing saved is the same), 200000 otherwise (CLAUDE_CODE_DISABLE_1M_CONTEXT=1 forces 200K).
+    With the pct override: C = min((window - 20000) x pct / 100, window - 33000). Codex: `model_auto_compact_token_limit` of config.toml."""
     if cli == "codex":
         return (codex_limite, "codex-config") if codex_limite else (None, "none")
-    c, origem = _inteiro(env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), JANELA_MIN), "env"
-    if c is None:
-        c, origem = _inteiro((settings or {}).get("autoCompactWindow") if isinstance(settings, dict) else None, JANELA_MIN, texto=False), "settings"
-    if c is None:
+    w, origem = _inteiro(env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), JANELA_MIN), "env"
+    if w is None:
+        w, origem = _janela_settings(modelo, settings), "settings"
+    if w is None or w == "auto":
         grande = janela_1m(modelo) and env.get("CLAUDE_CODE_DISABLE_1M_CONTEXT") != "1"
-        c, origem = JANELA_1M if grande else JANELA_200K, "model"
+        w, origem = JANELA_AUTO if grande else JANELA_200K, "model"
+    c = w - FOLGA_COMPACTACAO
     pct = _inteiro(env.get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"), 1, 100)
-    return (c * pct // 100, origem + "+pct") if pct else (c, origem)
+    return (min((w - 20000) * pct // 100, c), origem + "+pct") if pct else (c, origem)
 
 
 def ponto_de_troca(piso, d, c):
