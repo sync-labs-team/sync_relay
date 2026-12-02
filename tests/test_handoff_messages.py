@@ -26,3 +26,17 @@ class HandoffMessages(unittest.TestCase):
                 summary = messages["handoff_summary_request"].format(start="<!-- sync-relay-summary -->", end="<!-- /sync-relay-summary -->", max=1200)
                 request = messages["handoff_request"].format(file="/example/handoff.md", max=8000, how=instruction, summary=summary)
                 self.assertLessEqual(len((request + "\n\n" + messages["reminder"]).encode("utf-16-le")) // 2, 9000)
+
+
+class EsperaDeSubagente(unittest.TestCase):
+    """Claude: the band waits for live agents; telling the model to wait made it end the turn without writing ('passagem nao gravada')."""
+    FRASES = {"en": "do not write yet", "pt-BR": "não grave ainda", "es": "no escribas todavía"}
+
+    def test_pedido_do_claude_nao_manda_esperar_e_o_do_codex_manda(self):
+        catalogues = Path(__file__).resolve().parent.parent / "plugins" / "sync_relay" / "messages"
+        for lang, frase in self.FRASES.items():
+            m = json.loads((catalogues / f"{lang}.json").read_text("utf-8"))
+            with self.subTest(lang=lang):
+                self.assertNotIn(frase, m["handoff_request"])
+                self.assertNotIn(frase, m["handoff_how_claude"])
+                self.assertIn(frase, m["handoff_how_codex"])
