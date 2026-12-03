@@ -35,7 +35,7 @@ CHAVES = ["reminder", "denied", "routing_header", "decision_menu", "decision_men
           "tier_plan", "handoff_request", "handoff_injected", "handoff_summary_request", "handoff_summary_title",
           "handoff_summary_fallback", "stop_warning", "report_too_long", "detect_failed",
           "handoff_dir_unusable", "routing_cut", "mode_off", "mode_remind", "mode_on", "repo_released", "alias_warn", "sub_wait", "long_command", "mode_ack", "mode_failed", "lock_hint", "pattern_ignored",
-          "recap_prefix", "recap_count_todo", "recap_count_pending_one", "recap_count_pending_many", "recap_previous", "recap_partial", "recap_last_request", "recap_last_reply", "recap_more", "recap_resume",
+          "recap_count_todo", "recap_count_pending_one", "recap_count_pending_many", "recap_previous", "recap_partial", "recap_last_request", "recap_last_reply", "recap_more", "recap_resume",
           "recap_task_in_progress", "recap_done_one", "recap_done_many", "recap_open_one", "recap_open_many", "recap_injected", "recap_recreate", "handoff_tasks", "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
 
 spec = importlib.util.spec_from_file_location("relay", SCRIPT)
@@ -830,7 +830,7 @@ class Passagem(Limpo):
             with self.subTest(invalido=invalido[:20]):
                 self.escreve("<!-- sync-relay-summary -->\n- Next: " + invalido + "\n<!-- /sync-relay-summary -->\n")
                 r = rodar("claude", SS, CLI)
-                self.assertNotIn("Handoff summary", r["systemMessage"])
+                self.assertNotIn("line · line", r["systemMessage"])  # the block is refused (the first line may stand in under the same label)
                 self.assertIn("first reply", ctx(r))
 
     def test_resumo_no_fim_do_arquivo_e_visivel_com_trava_desligada(self):
@@ -1329,9 +1329,9 @@ class Juncao(Limpo):
 class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows a short recap (state, to do, pending)
     escreve = Passagem.escreve
     TITULOS = {
-        "en": ("## Current state", "## Pending", "## Next steps", "Recap: ", "2 to do \u00b7 2 pending", 'say "continue" to resume'),
-        "pt-BR": ("## Estado atual", "## Pend\u00eancias", "## Pr\u00f3ximos passos", "Resumo: ", "2 a fazer \u00b7 2 pend\u00eancias", 'diga "continuar" para retomar'),
-        "es": ("## Estado actual", "## Pendientes", "## Pr\u00f3ximos pasos", "Resumen: ", "2 por hacer \u00b7 2 pendientes", 'di "continuar" para retomar'),
+        "en": ("## Current state", "## Pending", "## Next steps", "Handoff summary: ", "2 to do \u00b7 2 pending", 'say "continue" to resume'),
+        "pt-BR": ("## Estado atual", "## Pend\u00eancias", "## Pr\u00f3ximos passos", "Resumo da passagem: ", "2 a fazer \u00b7 2 pend\u00eancias", 'diga "continuar" para retomar'),
+        "es": ("## Estado actual", "## Pendientes", "## Pr\u00f3ximos pasos", "Resumen del relevo: ", "2 por hacer \u00b7 2 pendientes", 'di "continuar" para retomar'),
     }
     OFF = {"SYNC_RELAY_MODE": "off"}  # lock off: the systemMessage is only the summary/recap, no lock hint
 
@@ -1370,7 +1370,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         tela.unlink(missing_ok=True)
         env = {**CLI, "SYNC_RELAY_LANG": "en", "CLAUDE_PID": "42"}
         self.escreve(self.corpo("en", "Doing X", "- a", "- b"))
-        self.assertIn("Recap", rodar("claude", SS, env)["systemMessage"])
+        self.assertIn("Handoff summary", rodar("claude", SS, env)["systemMessage"])
         self.assertFalse(tela.exists())
         self.escreve(self.corpo("en", "Doing X", "- a", "- b"))
         out = rodar("claude", {**SS, "source": "clear"}, env)
@@ -1383,7 +1383,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         prox = "\n".join("%d. n%d" % (i, i) for i in range(1, 10))
         m = self.msg("claude", "en", self.corpo("en", est, pen, prox), self.OFF)
         # the cap on the items (2 state lines) is only for what is shown; the counts are the real totals
-        self.assertEqual(m.splitlines(), ["Recap: state 0 state 1", '9 to do \u00b7 9 pending \u00b7 say "continue" to resume'])
+        self.assertEqual(m.splitlines(), ["Handoff summary: state 0 state 1", '9 to do \u00b7 9 pending \u00b7 say "continue" to resume'])
 
     def test_so_bloco_de_resumo_tem_tres_linhas_com_a_dica(self):
         self.escreve("<!-- sync-relay-summary -->\n- Doing X\n<!-- /sync-relay-summary -->\n")
@@ -1392,18 +1392,18 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
 
     def test_secao_ausente_ou_vazia_e_omitida_e_sem_secoes_nao_ha_recap(self):
         m = self.msg("claude", "en", "# Handoff\n## Current state\nDoing X\n\n## Next steps\n- do Y\n", self.OFF)
-        self.assertEqual(m, 'Recap: Doing X\n1 to do \u00b7 say "continue" to resume')  # no Pending section: no pending count
+        self.assertEqual(m, 'Handoff summary: Doing X\n1 to do \u00b7 say "continue" to resume')  # no Pending section: no pending count
         m = self.msg("claude", "en", self.corpo("en", "Doing X", "\n", "- do Y"), self.OFF)
         self.assertNotIn("pending", m)  # empty list
         self.assertIn("1 to do", m)
         m = self.msg("claude", "en", "## Current state\nDoing X\n## Pending\n- p\n", self.OFF)
-        self.assertEqual(m, 'Recap: Doing X\n1 pending \u00b7 say "continue" to resume')
+        self.assertEqual(m, 'Handoff summary: Doing X\n1 pending \u00b7 say "continue" to resume')
         m = self.msg("claude", "en", "## Current state\nDoing X\n", self.OFF)
-        self.assertEqual(m, 'Recap: Doing X\nsay "continue" to resume')  # both counts at zero
+        self.assertEqual(m, 'Handoff summary: Doing X\nsay "continue" to resume')  # both counts at zero
         # no section: the first non-empty line stands for the state (a handoff recap always has its lines); nothing at all: no recap
-        self.assertEqual(self.msg("claude", "en", "plain handoff without sections", self.OFF), 'Recap: plain handoff without sections\nsay "continue" to resume')
-        self.assertEqual(self.msg("claude", "en", "## Notes\nx", self.OFF), 'Recap: x\nsay "continue" to resume')
-        self.assertNotIn("Recap", self.msg("claude", "en", "## Current state\n\n## Pending\n\n## Next steps\n", self.OFF))
+        self.assertEqual(self.msg("claude", "en", "plain handoff without sections", self.OFF), 'Handoff summary: plain handoff without sections\nsay "continue" to resume')
+        self.assertEqual(self.msg("claude", "en", "## Notes\nx", self.OFF), 'Handoff summary: x\nsay "continue" to resume')
+        self.assertNotIn("Handoff summary", self.msg("claude", "en", "## Current state\n\n## Pending\n\n## Next steps\n", self.OFF))
 
     # real texts of the on-screen proof of 03/12/2026 (D2): the writer put blank lines, a "## Resumo" title and bold labels in the block
     D2 = ("<!-- sync-relay-summary -->\n## Resumo\n\n**Pedido do usuário (nesta sessão):** digitou apenas \"relay\" após o /clear. O que ele quer não foi confirmado.\n\n"
@@ -1418,7 +1418,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         linhas = m.splitlines()
         self.assertEqual(len(linhas), 2, m)
         self.assertTrue(linhas[0].startswith("Resumo da passagem: Pedido do usuário (nesta sessão): digitou apenas"), linhas[0])
-        self.assertIn("Bloqueios: nenhum.", linhas[0])
+        self.assertTrue(linhas[0].endswith("\u2026") and len(linhas[0]) <= len("Resumo da passagem: ") + 280, linhas[0])  # cut at a word end, 280 at most
         for lixo in ("**", "##"):
             self.assertNotIn(lixo, linhas[0])
         self.assertEqual(linhas[1], '2 a fazer · 2 pendências · diga "continuar" para retomar')
@@ -1426,14 +1426,14 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
 
     def test_sem_bloco_a_secao_estado_vale_e_sem_estado_a_primeira_linha(self):
         m = self.msg("claude", "pt-BR", self.D2_DETALHE, self.OFF)  # "## Estado" alone, no block
-        self.assertTrue(m.startswith("Resumo: Pronto: nada nesta sessão."), m)
+        self.assertTrue(m.startswith("Resumo da passagem: Pronto: nada nesta sessão."), m)
         self.assertEqual(len(m.splitlines()), 2)
         m = self.msg("claude", "en", "## State\n- Doing X\n", self.OFF)
-        self.assertEqual(m, 'Recap: Doing X\nsay "continue" to resume')
+        self.assertEqual(m, 'Handoff summary: Doing X\nsay "continue" to resume')
         m = self.msg("claude", "pt-BR", "Primeira linha da passagem\n\n## Notas\nx\n", self.OFF)
-        self.assertEqual(m, 'Resumo: Primeira linha da passagem\ndiga "continuar" para retomar')
+        self.assertEqual(m, 'Resumo da passagem: Primeira linha da passagem\ndiga "continuar" para retomar')
         m = self.msg("claude", "pt-BR", "<!-- sync-relay-summary -->\n" + "- l\n" * 12 + "<!-- /sync-relay-summary -->\n\n**Pedido:** fazer X\n", self.OFF)
-        self.assertEqual(m.splitlines()[0], "Resumo: l")  # block refused (too long), no state: first non-empty line outside the comments
+        self.assertEqual(m.splitlines()[0], "Resumo da passagem: l")  # block refused (too long), no state: first non-empty line outside the comments
 
     def test_resumo_aceita_dez_linhas_normalizadas_mas_nao_onze(self):
         for n in (10, 11):
@@ -1441,6 +1441,30 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
                 linhas = [f"- item {i}" for i in range(n)]
                 corpo = "<!-- sync-relay-summary -->\n## Summary\n\n" + "\n\n".join(linhas) + "\n<!-- /sync-relay-summary -->\n"
                 self.assertEqual(relay.resumo_da_passagem(corpo), "\n".join(linhas) if n == 10 else "")
+
+    def test_resumo_na_tela_cabe_em_280_caracteres_cortado_em_palavra(self):  # proof 03/12 (3): the summary took the whole screen
+        palavras = " ".join("palavra%02d" % i for i in range(60))
+        corpo = "<!-- sync-relay-summary -->\n- " + palavras + "\n<!-- /sync-relay-summary -->\n"
+        resumo = self.msg("claude", "pt-BR", corpo, self.OFF).splitlines()[0].removeprefix("Resumo da passagem: ")
+        self.assertLessEqual(len(resumo), 280)
+        self.assertRegex(resumo, r"^(palavra[0-9]{2} )*palavra[0-9]{2}…$")  # no half word
+        curto = "<!-- sync-relay-summary -->\n- curto\n<!-- /sync-relay-summary -->\n"
+        self.assertEqual(self.msg("claude", "pt-BR", curto, self.OFF).splitlines()[0], "Resumo da passagem: curto")
+
+    def test_numero_da_tarefa_nao_fica_sozinho_no_fim_da_linha(self):  # proof 03/12 (3): "#5" alone at the end of a row
+        corpo = "<!-- sync-relay-summary -->\n- Faltam as tarefas #1 a #6 e o item #12 da lista\n<!-- /sync-relay-summary -->\n"
+        linha = self.msg("claude", "pt-BR", corpo, self.OFF).splitlines()[0]
+        self.assertIn("#1 a #6 e o item #12 da", linha)
+        self.assertNotRegex(linha, r"#[0-9]+ ")
+        self.assertIn("#7 x", self.msg("claude", "pt-BR", "## Estado atual\nVer #7 x\n", self.OFF))  # the Estado path too
+
+    def test_so_a_linha_do_cadeado_tambem_grava_a_copia_da_tela(self):  # proof 03/12 (3): /clear without recap, lock on: nothing on screen
+        tela = PADRAO.parent / "_tela-p43.json"
+        tela.unlink(missing_ok=True)
+        out = rodar("claude", {**SS, "source": "clear"}, {**CLI, "SYNC_RELAY_LANG": "en", "CLAUDE_PID": "43"})
+        self.assertEqual(out["systemMessage"], EN["lock_hint"])
+        self.assertEqual(json.loads(tela.read_text("utf-8"))["tela"], EN["lock_hint"])
+        tela.unlink()
 
     def test_o_idioma_resolvido_vai_para_o_mod_em__lang_json(self):  # proof 03/12: toast in English next to a pt-BR band
         arq = BASE / "_lang.json"
@@ -1460,8 +1484,8 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         arq.unlink()
 
     def test_so_a_passagem_tem_recap_e_arquivo_ilegivel_nao_quebra(self):
-        self.assertNotIn("Recap", (rodar("claude", SS, CLI) or {}).get("systemMessage", ""))  # normal start, no handoff
-        self.assertIn("Recap", self.msg("claude", "en", self.corpo("en", "Doing X", "- a", "- b")))  # handoff, lock on too
+        self.assertNotIn("Handoff summary", (rodar("claude", SS, CLI) or {}).get("systemMessage", ""))  # normal start, no handoff
+        self.assertIn("Handoff summary", self.msg("claude", "en", self.corpo("en", "Doing X", "- a", "- b")))  # handoff, lock on too
         p = self.escreve("")
         p.write_bytes(b"## Current state\n\xff\xfe\x00bad\n## Next steps\n- a\n")
         # invalid UTF-8 is read with replacement: the control bytes are dropped, the rest still shows (rodar asserts exit 0)
@@ -1471,9 +1495,9 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         for cerca in ("```", "~~~"):
             with self.subTest(cerca=cerca):
                 m = self.msg("claude", "en", "## Notes\n" + cerca + "markdown\n## Current state\nExample\n" + cerca + "\n", self.OFF)
-                self.assertNotIn("Recap", m)
+                self.assertNotIn("Handoff summary", m)
         m = self.msg("claude", "en", "```\n## Next steps\n- fake\n```\n## Current state\nReal\n## Next steps\n- real\n", self.OFF)
-        self.assertEqual(m, 'Recap: Real\n1 to do \u00b7 say "continue" to resume')
+        self.assertEqual(m, 'Handoff summary: Real\n1 to do \u00b7 say "continue" to resume')
 
     def test_cerca_so_fecha_com_a_mesma_cerca_sem_info_string(self):
         for nome, texto in (
@@ -1484,15 +1508,15 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
             ("espaco Unicode depois da cerca nao fecha", "```markdown\n```\u00a0\n## Current state\nFake\n```"),
         ):
             with self.subTest(nome):
-                self.assertNotIn("Recap", self.msg("claude", "en", texto, self.OFF))
+                self.assertNotIn("Handoff summary", self.msg("claude", "en", texto, self.OFF))
         for nome, abre, fecha in (("espacos depois", "```", "```   "), ("mais longa", "```", "`````"),
                                   ("til", "~~~", "~~~"), ("recuo de 3", "```", "   ```")):
             with self.subTest(nome):
                 m = self.msg("claude", "en", "## Notes\n" + abre + "markdown\n## Current state\nFake\n" + fecha + "\n## Current state\nReal\n", self.OFF)
-                self.assertEqual(m, 'Recap: Real\nsay "continue" to resume')
+                self.assertEqual(m, 'Handoff summary: Real\nsay "continue" to resume')
         # a backtick info string cannot hold a backtick: this line is inline code, not a fence
         m = self.msg("claude", "en", "## Notes\n```code``` text\n## Current state\nReal\n", self.OFF)
-        self.assertEqual(m, 'Recap: Real\nsay "continue" to resume')
+        self.assertEqual(m, 'Handoff summary: Real\nsay "continue" to resume')
 
     def test_negrito_nao_apaga_glob_nem_texto_tecnico(self):
         for item, esperado in (
@@ -1509,25 +1533,25 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         ):
             with self.subTest(item=item):
                 m = self.msg("claude", "en", "## Current state\n" + item + "\n", self.OFF)  # only the state is still shown as text
-                self.assertEqual(m.splitlines()[0], "Recap: " + esperado)
+                self.assertEqual(m.splitlines()[0], "Handoff summary: " + esperado)
 
     def test_negrito_sai_mas_asteriscos_soltos_ficam(self):
         m = self.msg("claude", "en", self.corpo("en", "**Bold** state", "- ok", "1. check 2**3 and **x**"), self.OFF)
-        self.assertIn("Recap: Bold state", m)
+        self.assertIn("Handoff summary: Bold state", m)
 
     def test_bom_utf8_e_crlf(self):
         texto = "\ufeff# Handoff\r\n## Current state\r\nDoing X\r\n## Next steps\r\n- do Y\r\n"
-        self.assertEqual(self.msg("claude", "en", texto, self.OFF), 'Recap: Doing X\n1 to do \u00b7 say "continue" to resume')
+        self.assertEqual(self.msg("claude", "en", texto, self.OFF), 'Handoff summary: Doing X\n1 to do \u00b7 say "continue" to resume')
 
     def test_linha_longa_corta_em_160(self):
         m = self.msg("claude", "en", "## Current state\n" + "a" * 300 + "\n", self.OFF)
-        self.assertEqual(m.splitlines()[0], "Recap: " + "a" * 159 + "\u2026")
+        self.assertEqual(m.splitlines()[0], "Handoff summary: " + "a" * 159 + "\u2026")
         m = self.msg("claude", "en", "## Current state\n" + "a" * 160 + "\n", self.OFF)
-        self.assertEqual(m.splitlines()[0], "Recap: " + "a" * 160)
+        self.assertEqual(m.splitlines()[0], "Handoff summary: " + "a" * 160)
 
     def test_titulos_em_qualquer_idioma_valem_em_qualquer_sessao(self):
         m = self.msg("claude", "pt-BR", "## Current state\nDoing X\n## Pendientes\n- p\n## Pr\u00f3ximos passos\n- n\n", self.OFF)
-        self.assertEqual(m, 'Resumo: Doing X\n1 a fazer \u00b7 1 pend\u00eancia \u00b7 diga "continuar" para retomar')
+        self.assertEqual(m, 'Resumo da passagem: Doing X\n1 a fazer \u00b7 1 pend\u00eancia \u00b7 diga "continuar" para retomar')
 
     def test_recap_nao_mostra_controle_de_terminal(self):
         m = self.msg("claude", "en", self.corpo("en", "\x1b[31mred", "- ok", "- left\u202eright"), self.OFF)
@@ -1639,7 +1663,10 @@ class RecapSemPassagem(Limpo):
         self.assertEqual(e["tela"], self.tela(out))  # the same lines, the lock notice included
         self.assertLess(abs(time.time() - e["ts"]), 60)
         tela.unlink()
-        self.assertEqual(self.tela(self.inicio()), EN["lock_hint"])  # recap already used: only the lock notice, nothing for the mod
+        self.assertEqual(self.tela(self.inicio()), EN["lock_hint"])  # recap already used: only the lock notice, and the mod gets just that line
+        self.assertEqual(json.loads(tela.read_text("utf-8"))["tela"], EN["lock_hint"])
+        tela.unlink()
+        self.inicio(source="startup")  # startup already draws the systemMessage itself: no copy
         self.assertFalse(tela.exists())
 
     def test_01b_enxuto(self):  # F: the user sees at most 5 lines and no warning/last reply; the model keeps everything
@@ -1765,7 +1792,7 @@ class RecapSemPassagem(Limpo):
         self.assertTrue(self.ARQ.exists())
         self.escreve("## Current state\nDoing X\n## Next steps\n- do Y\n")
         m = self.tela(self.inicio())
-        self.assertIn("Recap: Doing X", m)
+        self.assertIn("Handoff summary: Doing X", m)
         self.assertNotIn("Last request", m)
         self.assertFalse(self.ARQ.exists())
         self.assertEqual(len(list(HD.glob("*.usada.md"))), 1)
@@ -1775,7 +1802,7 @@ class RecapSemPassagem(Limpo):
         self.ARQ.write_bytes(b"{{{{ not json \xff")
         self.escreve("## Current state\nDoing X\n## Next steps\n- do Y\n")
         out = self.inicio()
-        self.assertIn("Recap: Doing X", self.tela(out))
+        self.assertIn("Handoff summary: Doing X", self.tela(out))
         self.assertTrue(self.cx(out).endswith("- do Y\n"))
 
     def test_11_arquivo_hostil(self):  # P

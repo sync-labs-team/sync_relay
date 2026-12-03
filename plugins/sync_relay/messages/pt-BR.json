@@ -1,7 +1,6 @@
 {
   "handoff_summary_request": "Comece com {start} e termine o resumo com {end}, cada marcador em uma linha. Entre eles, use até {max} caracteres para o último estado, o que está em andamento, as pendências, o próximo passo e os bloqueios. Omita o que não souber e use até um item por tópico. Coloque os detalhes técnicos depois do resumo. Neles, copie exatamente os códigos e IDs relevantes que não sejam sigilosos e indique a que cada um se refere. Nos detalhes técnicos, coloque os identificadores entre crases. Deixe os códigos e IDs literais fora do resumo. Omita credenciais, tokens, chaves e dados pessoais de toda a passagem, inclusive ao citar o pedido ou os logs.",
   "handoff_summary_title": "Resumo da passagem",
-  "recap_prefix": "Resumo",
   "recap_count_todo": "{n} a fazer",
   "recap_count_pending_one": "{n} pendência",
   "recap_count_pending_many": "{n} pendências",

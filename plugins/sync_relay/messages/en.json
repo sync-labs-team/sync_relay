@@ -1,7 +1,6 @@
 {
   "handoff_summary_request": "Start with {start} and end the summary with {end}, each marker on its own line. Between them, use at most {max} characters for the latest status, work in progress, pending items, the next step and blockers. Omit unknowns and use at most one bullet per topic. Put technical details after the summary. In those details, copy relevant non-secret codes and IDs exactly, with a brief label explaining what each refers to. In the technical details, wrap the identifiers in backticks. Keep the literal codes and IDs out of the summary. Omit credentials, tokens, keys and personal data from the entire handoff, even when quoting the request or logs.",
   "handoff_summary_title": "Handoff summary",
-  "recap_prefix": "Recap",
   "recap_count_todo": "{n} to do",
   "recap_count_pending_one": "{n} pending",
   "recap_count_pending_many": "{n} pending",

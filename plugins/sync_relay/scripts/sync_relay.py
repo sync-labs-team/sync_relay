@@ -1752,6 +1752,18 @@ def _linha_visivel(v, n=160):
     return v if len(v) <= n else v[:n - 1] + "\u2026"
 
 
+MAX_RESUMO_TELA = 280  # UTF-16 units of the summary shown on the screen (without the label)
+
+
+def _resumo_tela(v, n=MAX_RESUMO_TELA):
+    """The summary as shown: U+00A0 after "#N" (the line wraps by word, "#5" must not end a row), cut at a word end with an ellipsis."""
+    v = re.sub(r"(#[0-9]+) ", "\\1\u00a0", v)
+    if _u16(v) <= n:
+        return v
+    c = _cortar(v, n - 1)
+    return (c if v[len(c):len(c) + 1] == " " else c.rpartition(" ")[0] or c).rstrip() + "\u2026"
+
+
 def recap_da_passagem(texto, t):
     """Short visible recap from the three handoff sections (what the session is, to do, pending); "" when there is none.
     Never raises: the SessionStart must not break because of it."""
@@ -1796,7 +1808,7 @@ def recap_da_passagem(texto, t):
         if not estado and primeira:
             v = _linha_visivel(RECAP_NEGRITO.sub(r"\1", re.sub(r"^\s*(?:[-*+]|[0-9]{1,3}[.)])\s+", "", primeira.strip())))
             estado = [v] if v else []
-        linhas = [t("recap_prefix") + ": " + " ".join(estado[:RECAP_MAX["estado"]])] if estado else []
+        linhas = [t("handoff_summary_title") + ": " + _resumo_tela(" ".join(estado[:RECAP_MAX["estado"]]))] if estado else []
         cont = ([t("recap_count_todo", n=len(prox))] if prox else []) + (
             [t("recap_count_pending_one" if len(pend) == 1 else "recap_count_pending_many", n=len(pend))] if pend else [])
         if estado or prox or pend:
@@ -2225,7 +2237,7 @@ def processar(d, cli, env, home, nt):
                 texto, usada, _, _ = pend
                 resumo = resumo_da_passagem(texto)
                 recap = recap_da_passagem(texto, t)
-                if resumo and recap.startswith(t("recap_prefix") + ": "):  # the summary already is the state: keep only the counts line
+                if resumo and recap.startswith(t("handoff_summary_title") + ": "):  # the summary already is the state: keep only the counts line
                     recap = recap.partition("\n")[2]
                 if resumo and not recap:  # summary block alone: the screen still has 3 lines with the lock on (summary, count line, lock)
                     recap = t("recap_resume")
@@ -2283,10 +2295,10 @@ def processar(d, cli, env, home, nt):
                 registrar_clear(base_aprendizado(env, home, nt), "SessionStart", env.get("CLAUDE_PID"), t0, "mostrou" if resumo or recap else "vazio")
             if resumo or recap:
                 if resumo:  # one line: the Remote Control app prefixes each line
-                    resumo = t("handoff_summary_title") + ": " + " · ".join(re.sub(r"^\s*[-*]\s+", "", x).strip() for x in resumo.splitlines() if x.strip())
+                    resumo = t("handoff_summary_title") + ": " + _resumo_tela(" · ".join(re.sub(r"^\s*[-*]\s+", "", x).strip() for x in resumo.splitlines() if x.strip()))
                 aviso = {**(aviso or {}), "systemMessage": "\n".join(x for x in (resumo, recap, (aviso or {}).get("systemMessage")) if x)}
-                if cli == "claude" and d.get("source") == "clear":
-                    gravar_tela(chave, env, home, nt, aviso["systemMessage"])
+            if cli == "claude" and d.get("source") == "clear" and (aviso or {}).get("systemMessage"):  # also the lock line alone: /clear draws nothing by itself
+                gravar_tela(chave, env, home, nt, aviso["systemMessage"])
             return _com_aviso(contexto(evento, "\n\n".join(partes)) if partes else None, aviso), mover
         except Exception as e:  # claimed but nothing will be printed: give it back, fail open
             if cli == "claude" and d.get("source") == "clear":
