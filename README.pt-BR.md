@@ -37,7 +37,7 @@ O Claude Code aceita `sync_relay` de um catálogo local. O aviso de nome faz `cl
 - O plugin aprende o ponto de troca com o histórico local e limita esse ponto antes da compactação automática quando o limite é conhecido. O cálculo de custo e suas premissas estão em [docs/how-it-works.md](docs/how-it-works.md).
 - O gancho custa cerca de 196 ms por chamada no Windows com o atalho `python3` da Microsoft Store, e cerca de 26 ms de interpretador com o Python do python.org.
 - O plugin não faz chamadas de rede. As passagens ficam no seu perfil de usuário e têm até 9.000 caracteres. O plugin apaga suas próprias passagens na pasta padrão após sete dias.
-- `/clear` sem passagem (Claude Code): a tela mostra no máximo 5 linhas: contagens e até 3 tarefas abertas da sessão que acabou. `"recap": false` desliga; `"recap_context": true` também a põe, marcada como histórico, no contexto da sessão nova, o que a envia ao provedor do modelo. O Codex não tem esse recap.
+- `/clear` sem passagem (Claude Code): a tela mostra 2 linhas (o app Remote Control põe um prefixo em cada linha): contagens e até 5 tarefas abertas da sessão que acabou. `"recap": false` desliga; `"recap_context": true` também a põe, marcada como histórico, no contexto da sessão nova, o que a envia ao provedor do modelo. O Codex não tem esse recap.
 
 ## Início rápido
 

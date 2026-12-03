@@ -1734,7 +1734,7 @@ def resumo_da_passagem(texto):
 RECAP_SECOES = {"estado": ("estado atual", "current state", "estado actual"),
                 "pend": ("pendências", "pending", "pendientes"),
                 "prox": ("próximos passos", "next steps", "próximos pasos")}
-RECAP_MAX = {"estado": 2, "pend": 3, "prox": 5}  # 2 + 3 + 5 items + 2 list headers = 12 lines
+RECAP_MAX = {"estado": 2}  # state lines shown; the to-do and pending lists are only counted (total)
 RECAP_ITEM = re.compile(r"^ {0,3}(?:[-*+]|[0-9]{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?(.+)$")
 RECAP_TITULO = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
 RECAP_CERCA = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -1785,11 +1785,11 @@ def recap_da_passagem(texto, t):
                     if v is None:
                         continue  # terminal control or bidi: never shown
                     fora.append(v)
-            return fora[:RECAP_MAX[chave]]
+            return fora
 
         estado, prox, pend = itens("estado"), itens("prox"), itens("pend")
         # one logical line per section: the Remote Control app puts "<hook> says:" before EVERY line of a systemMessage
-        linhas = [t("recap_prefix") + ": " + " ".join(estado)] if estado else []
+        linhas = [t("recap_prefix") + ": " + " ".join(estado[:RECAP_MAX["estado"]])] if estado else []
         cont = ([t("recap_count_todo", n=len(prox))] if prox else []) + (
             [t("recap_count_pending_one" if len(pend) == 1 else "recap_count_pending_many", n=len(pend))] if pend else [])
         if estado or prox or pend:
@@ -1916,8 +1916,9 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
         # what the USER sees: 2 lines (header, open tasks), because the Remote Control app prefixes every line. The warning and the last reply go to the model only.
         cab = [t("recap_previous") + (" " + t("recap_partial") if parcial else "")]
         if tarefas:
-            cab += ([t("recap_done", n=feitas)] if feitas else []) + ([t("recap_open", n=len(abertas))] if abertas else [])
-        if cfg["recap_context"]:
+            cab += ([t("recap_done_one" if feitas == 1 else "recap_done_many", n=feitas)] if feitas else []) + (
+                [t("recap_open_one" if len(abertas) == 1 else "recap_open_many", n=len(abertas))] if abertas else [])
+        if cfg["recap_context"] and abertas:  # nothing open: nothing to resume
             cab.append(t("recap_resume"))
         # a title that cannot be shown (control/ZWJ) is skipped before the 5-task cut, so it neither takes a slot nor hides in the +N
         visiveis = [(i, st, v) for i, st, sub, _ in abertas for v in [linha(sub)] if v]
@@ -1936,7 +1937,7 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
 
             linhas = ([t("recap_last_request") + ": " + lim(pedido, 500)] if pedido else []) + ([t("recap_last_reply") + ": " + lim(resposta, 800)] if resposta else [])
             if feitas:
-                linhas.append(t("recap_done", n=feitas))
+                linhas.append(t("recap_done_one" if feitas == 1 else "recap_done_many", n=feitas))
             ids = {x[0] for x in abertas}
             por_id = sorted(abertas, key=lambda x: x[0])
             mostradas = por_id[:10]
@@ -2179,6 +2180,8 @@ def processar(d, cli, env, home, nt):
                 recap = recap_da_passagem(texto, t)
                 if resumo and recap.startswith(t("recap_prefix") + ": "):  # the summary already is the state: keep only the counts line
                     recap = recap.partition("\n")[2]
+                if resumo and not recap:  # summary block alone: the screen still has 3 lines (summary, count line, lock)
+                    recap = t("recap_resume")
                 if not resumo and texto.strip():
                     fallback = t("handoff_summary_fallback", max=MAX_HANDOFF_SUMMARY)
                 if cli == "codex" or not env.get("CLAUDE_CODE_TASK_LIST_ID"):  # a shared list is not recreated

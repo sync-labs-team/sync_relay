@@ -35,8 +35,8 @@ CHAVES = ["reminder", "denied", "routing_header", "decision_menu", "decision_men
           "tier_plan", "handoff_request", "handoff_injected", "handoff_summary_request", "handoff_summary_title",
           "handoff_summary_fallback", "stop_warning", "report_too_long", "detect_failed",
           "handoff_dir_unusable", "routing_cut", "mode_off", "mode_remind", "mode_on", "repo_released", "alias_warn", "sub_wait", "long_command", "mode_ack", "mode_failed", "lock_hint", "pattern_ignored",
-          "recap_prefix", "recap_count_todo", "recap_count_pending_one", "recap_count_pending_many", "recap_previous", "recap_partial", "recap_last_request", "recap_last_reply", "recap_open", "recap_more", "recap_resume",
-          "recap_task_in_progress", "recap_done", "recap_injected", "recap_recreate", "handoff_tasks", "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
+          "recap_prefix", "recap_count_todo", "recap_count_pending_one", "recap_count_pending_many", "recap_previous", "recap_partial", "recap_last_request", "recap_last_reply", "recap_more", "recap_resume",
+          "recap_task_in_progress", "recap_done_one", "recap_done_many", "recap_open_one", "recap_open_many", "recap_injected", "recap_recreate", "handoff_tasks", "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
 
 spec = importlib.util.spec_from_file_location("relay", SCRIPT)
 relay = importlib.util.module_from_spec(spec)
@@ -837,7 +837,7 @@ class Passagem(Limpo):
         p = self.escreve("")
         p.write_bytes("\ufeff<!-- sync-relay-summary -->\r\n- Blocker: waiting for access\r\n<!-- /sync-relay-summary -->".encode("utf-8"))
         r = rodar("claude", SS, CLI, {"mode": "off"})
-        self.assertEqual(r["systemMessage"], "Handoff summary: Blocker: waiting for access")
+        self.assertEqual(r["systemMessage"], 'Handoff summary: Blocker: waiting for access\nsay "continue" to resume')
 
     def test_claude_para_codex_e_inverso(self):  # scenario 8
         with tempfile.TemporaryDirectory() as t:
@@ -1370,8 +1370,13 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         pen = "\n".join("- p%d" % i for i in range(9))
         prox = "\n".join("%d. n%d" % (i, i) for i in range(1, 10))
         m = self.msg("claude", "en", self.corpo("en", est, pen, prox), self.OFF)
-        # the cap on the items (5 and 3) is the cap on the count
-        self.assertEqual(m.splitlines(), ["Recap: state 0 state 1", '5 to do \u00b7 3 pending \u00b7 say "continue" to resume'])
+        # the cap on the items (2 state lines) is only for what is shown; the counts are the real totals
+        self.assertEqual(m.splitlines(), ["Recap: state 0 state 1", '9 to do \u00b7 9 pending \u00b7 say "continue" to resume'])
+
+    def test_so_bloco_de_resumo_tem_tres_linhas_com_a_dica(self):
+        self.escreve("<!-- sync-relay-summary -->\n- Doing X\n<!-- /sync-relay-summary -->\n")
+        out = rodar("claude", SS, {**CLI, "SYNC_RELAY_LANG": "en"})
+        self.assertEqual(out["systemMessage"].splitlines(), ["Handoff summary: Doing X", 'say "continue" to resume', EN["lock_hint"]])
 
     def test_secao_ausente_ou_vazia_e_omitida_e_sem_secoes_nao_ha_recap(self):
         m = self.msg("claude", "en", "# Handoff\n## Current state\nDoing X\n\n## Next steps\n- do Y\n", self.OFF)
@@ -1573,6 +1578,19 @@ class RecapSemPassagem(Limpo):
         out = self.ida_e_volta(linhas, tarefas)  # recap_context off: nothing for the model to continue from, so no "continue" hint
         self.assertNotIn("continue", self.tela(out))
         self.assertEqual(self.tela(out).splitlines()[0], self.HEAD + " · 1 done · 5 open")
+
+    def test_01e_singular_e_plural_das_contagens(self):
+        for lang, esperado in (("en", "1 done · 1 open"), ("pt-BR", "1 concluída · 1 aberta"), ("es", "1 hecha · 1 abierta")):
+            with self.subTest(lang=lang):
+                m = self.tela(self.ida_e_volta([self.u("x")], [self.tarefa(1, "A"), self.tarefa(2, "B", "completed")], env={"SYNC_RELAY_LANG": lang}))
+                self.assertIn(esperado, m.splitlines()[0])
+        m = self.tela(self.ida_e_volta([self.u("x")], [self.tarefa(1, "A"), self.tarefa(2, "B"), self.tarefa(3, "C", "completed"),
+                                                      self.tarefa(4, "D", "completed")], env={"SYNC_RELAY_LANG": "pt-BR"}))
+        self.assertIn("2 concluídas · 2 abertas", m.splitlines()[0])
+
+    def test_01f_sem_tarefa_aberta_nao_ha_dica_de_retomar(self):
+        out = self.ida_e_volta([self.u("x")], [self.tarefa(1, "A", "completed")], cfg={"recap_context": True})
+        self.assertEqual(self.tela(out).split("\U0001F512")[0].splitlines(), [self.HEAD + " · 1 done"])
 
     def test_01c_titulo_invisivel_nao_rouba_vaga(self):  # F: a title with a ZWJ emoji is not shown, so it must not eat a slot or the +N
         linhas = [self.u("fix X"), self.a("ok")]
