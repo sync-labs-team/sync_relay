@@ -1460,19 +1460,45 @@ async function carregar($: Engine, via: Via): Promise<void> {
 // /clear em curso: quando o session.end rodou (ms) e a geracao da busca do recap (a mensagem da pessoa e o /clear seguinte a encerram).
 let recapGeracao = 0
 // A copia pode chegar enquanto o motor ainda esta zerando $.state; guarda-a no modulo ate o timer carregar a sessao.
-let recapClear: { gen: number; desde: Promise<number>; copia: { ts: number; tela: string; gen: number } | null } | null = null
+let recapClear: { gen: number; copia: { ts: number; tela: string; gen: number } | null } | null = null
 let recapOcupado = false // somente uma reivindicacao de .lido por vez, inclusive entre /clears
 const RECAP_PASSO_MS = 200
 const RECAP_TENTATIVAS = 50 // ~10 s: o SessionStart(clear) do nucleo pode terminar depois do timer do id novo
 
 const RECAP_MAX_BYTES = 65_536 // a copia do nucleo tem ~4 mil caracteres; acima disso nao e dele
 
+const ID_TELA = /^[A-Za-z0-9_-]{1,128}$/ // o mesmo do nucleo (ID_TELA): o session_id entra no nome do arquivo
+const TELA_ALHEIA_MS = 60_000 // copia de outra sessao so e apagada acima disso: pode ser de uma sessao que o mod ainda nao viu
+
+/** Apaga `_tela-<chave>-*` (e `.lido`) de OUTRA sessao com mais de 60 s (data do arquivo; sem ela, o ts gravado na copia). Nunca lanca. */
+async function limparTelasAlheias($: Engine, arq: string, chave: string, id: string): Promise<void> {
+  try {
+    const i = Math.max(arq.lastIndexOf('/'), arq.lastIndexOf(String.fromCharCode(92)))
+    const pasta = arq.slice(0, i)
+    const sep = arq[i]
+    const agora = await $.clock.now()
+    const proprios = [`_tela-${chave}-${id}.json`, `_tela-${chave}-${id}.json.lido`]
+    for (const e of (await $.fs.list(pasta)) as unknown as Array<string | { name?: string }>) {
+      const nome = typeof e === 'string' ? e : e?.name
+      if (typeof nome !== 'string' || !nome.startsWith(`_tela-${chave}-`) || proprios.includes(nome)) continue
+      const caminho = `${pasta}${sep}${nome}`
+      try {
+        let em = (await $.fs.stat(caminho)).mtimeMs
+        if (!Number.isFinite(em)) em = (copiaDoRecap(String(await $.fs.read(caminho)))?.ts ?? agora / 1000) * 1000
+        if (agora - em > TELA_ALHEIA_MS) await $.fs.remove(caminho)
+      } catch {
+        // some entre a listagem e a leitura
+      }
+    }
+  } catch {
+    // sem listagem: fica para a limpeza semanal do nucleo
+  }
+}
+
 /**
- * Reivindica a copia do recap que o nucleo grava no SessionStart(clear) (fs.rename atomico para `.lido`: so o que o mod
- * leu e apagado; a copia que o nucleo gravar depois fica no nome original), mostra na faixa e apaga o `.lido`.
- * Continua a busca ate o prazo. So aparece a copia cujo session_id e o da sessao atual; a de outra sessao,
- * se nao e provadamente anterior a este /clear, volta ao arquivo para a dona. Nunca lanca.
- * shortcut: um arquivo por PID, entao a copia atrasada de um /clear pode sobrescrever a ainda nao lida do seguinte; um arquivo por session_id se isso importar.
+ * Reivindica a copia do recap DESTA sessao que o nucleo grava no SessionStart(clear), um arquivo por session_id
+ * (`_tela-p<PID>-<sid>.json`; fs.rename atomico para `.lido`: so o que o mod leu e apagado), mostra na faixa e apaga o `.lido`.
+ * Continua a busca ate o prazo. Nao toca no arquivo de outra sessao; no primeiro passo apaga os alheios com mais de 60 s. Nunca lanca.
  */
 function buscarRecap($: Engine, gen: number, tentativa = 0): void {
   $.clock.after(RECAP_PASSO_MS, async () => {
@@ -1481,46 +1507,43 @@ function buscarRecap($: Engine, gen: number, tentativa = 0): void {
       if (gen === recapGeracao && tentativa < RECAP_TENTATIVAS) buscarRecap($, gen, tentativa + 1)
     }
     try {
-      const [amb, chave] = await Promise.all([ambiente($), chaveSessao($)])
+      const [amb, chave, id] = await Promise.all([ambiente($), chaveSessao($), $.session.id()])
       const home = amb.home === null ? null : amb.windows ? amb.home.replaceAll('/', '\\') : amb.home
-      const arq = chave?.startsWith('p') ? arquivoTela(amb.windows, amb.env, home, chave) : null
-      if (arq === null || gen !== recapGeracao) return
+      const ok = chave?.startsWith('p') && ID_TELA.test(id)
+      const arq = ok ? arquivoTela(amb.windows, amb.env, home, `${chave}-${id}`) : null
+      if (arq === null || !chave || gen !== recapGeracao) return
+      if (tentativa === 0) await limparTelasAlheias($, arq, chave, id)
       if (recapOcupado) return continuar()
       const lido = `${arq}.lido`
       recapOcupado = true
       try {
         await $.fs.rename(arq, lido)
-        let devolver = false // a copia de uma sessao mais nova que esta volta ao arquivo para a dona dela
         try {
           if ((await $.fs.stat(lido)).size <= RECAP_MAX_BYTES) {
             const bruto = String(await $.fs.read(lido))
-            // O rename pode ter reivindicado a copia do /clear seguinte: so vale a copia cujo session_id e o desta sessao.
+            // O rename pode ter esperado um /clear seguinte: so vale se o id ainda e o da copia.
             while (recapClear !== null) {
               const clear = recapClear
-              const [desde, id] = await Promise.all([clear.desde, $.session.id()])
+              const atual = await $.session.id()
               if (clear !== recapClear) continue
               const copia = copiaDoRecap(bruto)
-              if (copia !== null && copia.sid === id) {
+              if (copia !== null && copia.sid === atual) {
                 clear.copia = { ts: copia.ts, tela: copia.tela, gen: clear.gen }
                 await update($, recapTela, anterior => clear === recapClear ? clear.copia : anterior)
                 rastro($, `recap na faixa (${copia.tela.split('\n').length} linhas)`)
-              } else {
-                devolver = copia !== null && copia.ts * 1000 >= desde // so e apagada a copia provadamente anterior a este /clear
               }
               if (clear === recapClear) break
             }
           }
         } finally {
-          const arqExiste = devolver && await $.fs.stat(arq).then(() => true, () => false)
-          if (devolver && !arqExiste) await $.fs.rename(lido, arq).catch(() => $.fs.remove(lido).catch(() => undefined)) // o nucleo ja gravou outra: ela vale mais
-          if (!devolver || arqExiste) await $.fs.remove(lido).catch(() => undefined)
+          await $.fs.remove(lido).catch(() => undefined)
         }
       } catch {
         // ainda nao gravado, ilegivel ou sem recap
       } finally {
         recapOcupado = false
       }
-      continuar() // mesmo uma copia valida pode ser substituida por outra mais nova dentro da janela
+      continuar() // a copia pode chegar depois: segue ate o prazo
     } catch {
       // sem recap na tela; o systemMessage segue no ctrl+o
     }
@@ -1684,7 +1707,7 @@ export const register: Register = on => {
       // gancho SessionStart do nucleo na sessao nova (ele renomeia o arquivo; por isso a conferencia vem antes do next).
       const genClear = ++recapGeracao // invalida a busca anterior antes de qualquer await
       const desde = $.clock.now()
-      recapClear = { gen: genClear, desde, copia: null }
+      recapClear = { gen: genClear, copia: null }
       const [{ arq, id: antes }, agora, f, eraInterativa] = await Promise.all([contexto($), desde, read($, fase), read($, interativo)])
       // O estado da sessao nova nasce vazio: o modulo leva o interativo desta (um hot reload o deixara em false).
       interativoModulo ||= eraInterativa

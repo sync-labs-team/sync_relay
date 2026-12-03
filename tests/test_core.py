@@ -1386,7 +1386,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         self.assertTrue(ctx(out).endswith(corpo))  # the model still gets the whole handoff
 
     def test_copia_da_tela_para_o_mod_so_no_clear(self):  # the startup screen already shows the systemMessage; /clear (2.1.333+) does not
-        tela = PADRAO.parent / "_tela-p42.json"
+        tela = PADRAO.parent / "_tela-p42-s-1.json"
         tela.unlink(missing_ok=True)
         env = {**CLI, "SYNC_RELAY_LANG": "en", "CLAUDE_PID": "42"}
         self.escreve(self.corpo("en", "Doing X", "- a", "- b"))
@@ -1516,7 +1516,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         self.assertIn("#7 x", self.msg("claude", "pt-BR", "## Estado atual\nVer #7 x\n", self.OFF))  # the Estado path too
 
     def test_so_a_linha_do_cadeado_tambem_grava_a_copia_da_tela(self):  # proof 03/12 (3): /clear without recap, lock on: nothing on screen
-        tela = PADRAO.parent / "_tela-p43.json"
+        tela = PADRAO.parent / "_tela-p43-s-1.json"
         tela.unlink(missing_ok=True)
         out = rodar("claude", {**SS, "source": "clear"}, {**CLI, "SYNC_RELAY_LANG": "en", "CLAUDE_PID": "43"})
         self.assertEqual(out["systemMessage"], EN["lock_hint"])
@@ -1524,7 +1524,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         tela.unlink()
 
     def test_clear_sem_passagem_e_sem_cadeado_grava_copia_vazia(self):  # laudo7 D4: the newest generation replaces the older copy
-        tela = PADRAO.parent / "_tela-p44.json"
+        tela = PADRAO.parent / "_tela-p44-s-1.json"
         tela.unlink(missing_ok=True)
         env = {**CLI, "SYNC_RELAY_LANG": "en", "CLAUDE_PID": "44", "SYNC_RELAY_MODE": "off"}
         rodar("claude", {**SS, "source": "clear"}, env)
@@ -1533,6 +1533,21 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         for origem in ("startup", "resume"):
             rodar("claude", {**SS, "source": origem}, env)
             self.assertFalse(tela.exists())
+
+    def test_copia_da_tela_so_com_session_id_valido_e_um_arquivo_por_sessao(self):  # the sid comes from outside: a trust boundary
+        env = {**CLI, "SYNC_RELAY_LANG": "en", "CLAUDE_PID": "45"}
+        for p in PADRAO.parent.glob("_tela-p45*"):
+            p.unlink()
+        for ruim in ("../x", "", "a b", "a/b", "x" * 129, "ok\n", None):
+            rodar("claude", {**SS, "source": "clear", "session_id": ruim}, env)
+        self.assertEqual(sorted(PADRAO.parent.glob("_tela-p45*")), [])  # nothing written for an invalid sid, and nothing escaped the folder
+        self.assertFalse((PADRAO.parent.parent / "x.json").exists())
+        for bom in ("sess-A", "B_2", "x" * 128):
+            rodar("claude", {**SS, "source": "clear", "session_id": bom}, env)
+        nomes = sorted(p.name for p in PADRAO.parent.glob("_tela-p45*"))
+        self.assertEqual(nomes, sorted("_tela-p45-%s.json" % b for b in ("sess-A", "B_2", "x" * 128)))
+        for p in PADRAO.parent.glob("_tela-p45*"):
+            p.unlink()
 
     def test_o_idioma_resolvido_vai_para_o_mod_em__lang_json(self):  # proof 03/12: toast in English next to a pt-BR band
         arq = BASE / "_lang.json"
@@ -1723,7 +1738,7 @@ class RecapSemPassagem(Limpo):
         self.assertNotIn("fix X", self.cx(out))  # recap_context is off by default
 
     def test_01c_copia_da_tela_para_o_mod(self):  # Claude Code 2.1.333+ draws the SessionStart(clear) systemMessage only under ctrl+o
-        tela = self.BASE / "_tela-p42.json"
+        tela = self.BASE / ("_tela-p42-%s.json" % self.B)
         tela.unlink(missing_ok=True)
         linhas, tarefas = self.basico()
         out = self.ida_e_volta(linhas, tarefas)
@@ -2061,7 +2076,7 @@ class RecapSemPassagem(Limpo):
 
     def test_22_limpeza_de_7_dias(self):  # F
         self.BASE.mkdir(parents=True, exist_ok=True)
-        velho, novo, tela = self.BASE / "_clear-p99.json", self.BASE / "_clear-p98.json", self.BASE / "_tela-p99.json"
+        velho, novo, tela = self.BASE / "_clear-p99.json", self.BASE / "_clear-p98.json", self.BASE / "_tela-p99-s-1.json"
         for f in (velho, novo, tela):
             f.write_text("{}", "utf-8")
         t8 = time.time() - 8 * 86400

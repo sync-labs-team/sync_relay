@@ -114,7 +114,7 @@ VIDA_ARQUIVO = 7 * 86400
 NOME_DO_PLUGIN = re.compile(r"[a-z0-9-]+(\.usada)?\.md")  # only in the default folder
 # underscore files: the plugin's own, cleaned in ANY folder (a configured one may hold the user's notes, never these)
 NOME_SUBLINHADO = re.compile(r"_req-[0-9]+\.txt|_detect-[^/\\]+\.flag|_stop-[A-Za-z0-9]+\.flag|_trace-[0-9a-f]{8}\.md"
-                             r"|_modo-[ps][A-Za-z0-9]+\.txt|_repo-[ps][A-Za-z0-9]+-[0-9a-f]{8}\.flag|_alias-[ps][A-Za-z0-9]+\.flag|_sub-[A-Za-z0-9_-]{1,64}\.n|_(?:clear|tela)-p[0-9]{1,10}\.json(?:\.[0-9]{1,10}\.tmp|\.lido)?")
+                             r"|_modo-[ps][A-Za-z0-9]+\.txt|_repo-[ps][A-Za-z0-9]+-[0-9a-f]{8}\.flag|_alias-[ps][A-Za-z0-9]+\.flag|_sub-[A-Za-z0-9_-]{1,64}\.n|_(?:clear-p[0-9]{1,10}|tela-p[0-9]{1,10}(?:-[A-Za-z0-9_-]{1,128})?)\.json(?:\.[0-9]{1,10}\.tmp|\.lido)?")
 ALIAS_ANTIGOS = ("MODE", "LANG", "CONFIG")  # SYNCLABS_RELAY_<X> worked before 0.2.0; out in 0.4.0
 MODOS_SESSAO = {"off": "off", "remind": "remind", "on": "enforce"}  # what the user types -> what is stored
 MAX_BLOCOS_SUB = 2  # a subagent is held at most this many times for a background task
@@ -136,6 +136,7 @@ MIN_1M = {"opus": (4, 7), "sonnet": (5, 0), "haiku": (5, 5)}  # first version wi
 # recap of the session a /clear ended (SessionEnd writes it, the next SessionStart of the same process shows it)
 HARNESS = re.compile(r"\s*<(?:task-notification|command-(?:name|message|args)|local-command-[a-z]+|bash-(?:input|stdout|stderr)|system-reminder)\b")
 ID_LISTA = re.compile(r"[A-Za-z0-9_-]{1,64}")
+ID_TELA = re.compile(r"[A-Za-z0-9_-]{1,128}")  # session_id in the name of the screen copy: it comes from outside
 ARQ_TAREFA = re.compile(r"[0-9]{1,6}\.json")
 CTX_LIMPA = re.compile("</?previous-session>|[\ud800-\udfff]")
 JANELA_RECAP = 512 * 1024
@@ -2092,12 +2093,13 @@ def recap_guardado(chave, env, home, nt, ler=True):
 
 def gravar_tela(chave, env, home, nt, tela, sid=None):
     """Screen copy of the /clear recap for the mod: Claude Code 2.1.333+ draws the SessionStart(clear) systemMessage only under ctrl+o,
-    so the band (hooks/register.tsx) reads `_tela-p<PID>.json` in the state folder, shows it above the prompt and deletes it.
-    `sid` is the session_id of the NEW session: the band shows only the copy of the session it is in, whatever order the hooks finish. Never raises."""
+    so the band (hooks/register.tsx) reads `_tela-p<PID>-<sid>.json` in the state folder, shows it above the prompt and deletes it.
+    `sid` is the session_id of the NEW session, one file per session: the band reads only its own, whatever order the hooks finish.
+    A sid outside ID_TELA (it comes from outside, and goes into a file name) writes nothing. Never raises."""
     try:
         base = base_aprendizado(env, home, nt)
-        if (chave or "").startswith("p") and pasta_segura(base, True) is not None:
-            salvar_estado(base, "_tela-%s.json" % chave, {"v": 1, "ts": time.time(), "sid": sid if isinstance(sid, str) else "", "tela": tela})
+        if (chave or "").startswith("p") and isinstance(sid, str) and ID_TELA.fullmatch(sid) and pasta_segura(base, True) is not None:
+            salvar_estado(base, "_tela-%s-%s.json" % (chave, sid), {"v": 1, "ts": time.time(), "sid": sid, "tela": tela})
     except Exception:
         pass
 

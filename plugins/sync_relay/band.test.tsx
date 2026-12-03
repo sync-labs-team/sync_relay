@@ -1878,10 +1878,12 @@ toastMs: (number | undefined)[]
   idFalha: { v: boolean }
   storeFalha: { v: boolean } // $.store.get lanca (store ilegivel)
   forcados: Map<string, unknown> // $.state.get devolve este valor ate o mod escrever a chave (sessao que ja tinha estado)
-  tela: { v: string | null } // _tela-p<PID>.json, a copia do recap que o nucleo grava no SessionStart(clear) (null: ainda nao existe)
+  tela: { v: string | null } // a copia do recap da sessao ATUAL (_tela-p<PID>-<sid>.json); gravar escolhe o arquivo pelo sid do conteudo (null: ainda nao existe)
+  disco: Map<string, string> // as copias, por nome de arquivo (uma por session_id; tambem as .lido)
+  renomeados: string[] // nomes de origem de fs.rename
   removidos: string[] // caminhos de fs.remove
   langArq: { v: string | null } // _lang.json: o idioma que o nucleo resolveu (null: nao existe)
-  lido: { v: string | null } // a copia reivindicada por fs.rename (_tela-p<PID>.json.lido): o que o mod leu
+  lido: { v: string | null } // a copia da sessao atual reivindicada por fs.rename (.lido): o que o mod leu
   aoLer: { v: (() => void) | null } // roda uma vez quando o mod le a copia (o nucleo grava a nova nesse instante)
   aoRenomear: { v: (() => Promise<void>) | null } // antes de o rename pendente efetivamente reivindicar a copia
   tamanho: { v: number } // fs.stat().size da copia
@@ -1900,6 +1902,9 @@ async function auto(
   // 0.6.4: a apresentacao unica vem marcada como vista, salvo nos testes dela (apresentado: false).
   if (o.apresentado !== false) mem.set('apresentado', true)
   const storeFalha = { v: false }
+  const disco = new Map<string, string>()
+  const nomeTela = (sid: string) => `_tela-p100-${sid}.json`
+  const basename = (p: unknown) => String(p).split(/[\\/]/).pop() as string
   on('store.get', (_: any, e: any) => {
     if (storeFalha.v) throw new Error('store ilegivel')
     return { value: mem.get(e.key) }
@@ -1915,8 +1920,13 @@ async function auto(
   const c: Ctx = {
     storeFalha,
     forcados: new Map(),
-    tela: { v: null },
-    lido: { v: null },
+    disco,
+    renomeados: [],
+    tela: {
+      get v() { return disco.get(nomeTela(c.sid.v)) ?? null },
+      set v(x) { if (x === null) disco.delete(nomeTela(c.sid.v)); else disco.set(nomeTela(JSON.parse(x).sid), x) },
+    },
+    lido: { get v() { return disco.get(nomeTela(c.sid.v) + '.lido') ?? null }, set v(_x) {} },
     langArq: { v: o.langArq ?? null },
     aoLer: { v: null },
     aoRenomear: { v: null },
@@ -2002,9 +2012,8 @@ toastMs: [],
       return { value: c.langArq.v }
     }
     if (caminho.includes('_tela-')) {
-      const lido = caminho.endsWith('.lido')
-      const v = lido ? c.lido.v : c.tela.v
-      if (v === null) throw new Error('nao existe')
+      const v = disco.get(basename(caminho))
+      if (v === undefined) throw new Error('nao existe')
       const f = c.aoLer.v
       c.aoLer.v = null
       f?.() // o nucleo grava a copia nova DEPOIS da leitura
@@ -2022,30 +2031,29 @@ toastMs: [],
   })
   on('fs.stat', (_: any, e: any) => {
     const t = String(e.path).includes('_tela-')
-    if (t && !String(e.path).endsWith('.lido') && c.tela.v === null) throw new Error('nao existe')
-    return { value: { mtimeMs: (globalThis as any).MT ?? 1e12, size: t ? c.tamanho.v : 1 } }
+    if (!t) return { value: { mtimeMs: (globalThis as any).MT ?? 1e12, size: 1 } }
+    const v = disco.get(basename(e.path))
+    if (v === undefined) throw new Error('nao existe')
+    return { value: { mtimeMs: JSON.parse(v).ts * 1000, size: c.tamanho.v } } // o carimbo gravado faz de data do arquivo
   })
+  on('fs.list', () => ({ value: [...disco.keys()].map(name => ({ name })) }))
   on('fs.rename', async (_: any, e: any) => {
     // atomico: a copia sai do nome original; o que o nucleo gravar depois vai para o nome original, intacto
     const f = c.aoRenomear.v
     c.aoRenomear.v = null
     if (f) await f()
-    if (String(e.from).endsWith('.lido')) { // devolucao: a copia de outra sessao volta ao nome original
-      if (c.lido.v === null) throw new Error('nao existe')
-      c.tela.v = c.lido.v
-      c.lido.v = null
-      return { value: undefined }
-    }
-    if (!String(e.from).includes('_tela-') || c.tela.v === null) throw new Error('nao existe')
-    c.lido.v = c.tela.v
-    c.tela.v = null
+    const de = basename(e.from)
+    c.renomeados.push(de)
+    const v = disco.get(de)
+    if (v === undefined) throw new Error('nao existe')
+    disco.delete(de)
+    disco.set(basename(e.to), v)
     return { value: undefined }
   })
   on('fs.remove', (_: any, e: any) => {
     const caminho = caminhoWindowsNoMock(String(e.path))
     c.removidos.push(caminho)
-    if (caminho.endsWith('.lido')) c.lido.v = null
-    else c.tela.v = null
+    disco.delete(basename(caminho))
     return { value: undefined }
   })
   on('command.register', () => ({ value: undefined }))
@@ -4599,7 +4607,7 @@ test('recap do /clear: a faixa mostra a copia do nucleo (nao no celular), apaga 
   c.tela.v = copia(c)
   await c.relogio.advance(1_000)
   for (const linha of RECAP.split('\n')) expect(await olhar($, { type: 'Text', text: linha })).toBeDefined()
-  expect(c.removidos.filter(p => p.endsWith('/sync_relay/_tela-p100.json.lido'))).toHaveLength(1)
+  expect(c.removidos.filter(p => /sync_relay[/]_tela-p100-[^/]+[.]json[.]lido$/.test(p))).toHaveLength(1)
   const cel = await $.ui.mount({ ...FAIXA, surface: 'mobile' })
   expect(await cel.find({ type: 'Text', text: /Sessão anterior/ })).toBeUndefined() // o celular ja recebe o systemMessage
   await cel.unmount()
@@ -4627,22 +4635,9 @@ test('recap do /clear: copia velha apagada e a busca continua; a nova que chega 
   c.tela.v = copia(c, 'VELHO', -60_000)
   await clearReal($, c)
   await c.relogio.advance(1_000)
-  expect(c.removidos.some(p => p.endsWith('.lido'))).toBe(true)
+  expect(c.removidos.some(p => p.includes('_tela-') && !p.endsWith('.lido'))).toBe(true) // a de outra sessao e velha: a limpeza a apaga
   expect(await olhar($, { type: 'Text', text: /VELHO/ })).toBeUndefined()
   c.tela.v = copia(c)
-  await c.relogio.advance(1_000)
-  expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeDefined()
-})
-
-test('recap do /clear: o nucleo grava a copia nova entre a leitura e a remocao da velha; a nova sobrevive e aparece', async ($, on) => {
-  const c = await auto($, on, { ligado: false })
-  c.tela.v = copia(c, 'VELHO', -60_000)
-  c.aoLer.v = () => {
-    c.tela.v = copia(c)
-  }
-  await clearReal($, c)
-  await c.relogio.advance(300) // 1a busca: reivindica e le a velha; a nova entra durante a leitura
-  expect(c.tela.v).not.toBeNull() // a remocao da velha nao levou a nova
   await c.relogio.advance(1_000)
   expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeDefined()
 })
@@ -4682,19 +4677,59 @@ test('recap D1: copia reivindicada antes de o estado do /clear mais novo zerar s
   expect(await olhar($, { type: 'Text', text: 'RECAP NOVO' })).toBeDefined()
 })
 
-test('recap laudo8 D2: copia de outra sessao nao aparece; a mais velha e apagada, a que nao e provadamente velha volta ao arquivo', async ($, on) => {
+test('recap laudo8 D2: copia de outra sessao nao aparece nem e reivindicada; a velha e apagada, a recente fica para a dona', async ($, on) => {
   const c = await auto($, on, { ligado: false })
-  c.tela.v = copia(c, 'DE ONTEM', -60_000, 'sessao-antiga')
+  c.tela.v = copia(c, 'DE ONTEM', -61_000, 'sessao-antiga')
   await clearReal($, c, 'sessao-atual')
   await c.relogio.advance(1_000)
-  expect(c.tela.v).toBeNull() // provadamente anterior a este /clear: apagada
+  expect(c.disco.has('_tela-p100-sessao-antiga.json')).toBe(false) // mais de 60 s: apagada
   c.tela.v = copia(c, 'DE OUTRA', 500, 'sessao-mais-nova') // o /clear seguinte, que o mod ainda nao conhece
   await c.relogio.advance(1_000)
   expect(await olhar($, { type: 'Text', text: 'DE OUTRA' })).toBeUndefined()
-  expect(c.tela.v).not.toBeNull() // nao e desta sessao nem velha: fica para a dona
+  expect(c.disco.has('_tela-p100-sessao-mais-nova.json')).toBe(true) // nao e desta sessao nem velha: fica para a dona
   c.sid.v = 'sessao-mais-nova' // o motor troca o id: agora e a copia desta sessao
   await c.relogio.advance(1_000)
   expect(await olhar($, { type: 'Text', text: 'DE OUTRA' })).toBeDefined()
+})
+
+test('recap por sid: o produtor do A (vazio) termina depois do B (com recap) e os dois arquivos existem: o recap do B aparece', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  await clearReal($, c, 'aaaa-sessao-A')
+  await clearReal($, c, 'bbbb-sessao-B')
+  c.tela.v = copia(c, 'RECAP DO B', 0, 'bbbb-sessao-B')
+  c.tela.v = copia(c, '', 1_000, 'aaaa-sessao-A') // a copia do A grava por ultimo e nao pisa na do B
+  expect(c.disco.size).toBe(2)
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: 'RECAP DO B' })).toBeDefined()
+})
+
+test('recap por sid: copia de outra sessao com menos de 60 s nao e apagada (pode ser de uma sessao que o mod ainda nao viu)', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  c.tela.v = copia(c, 'DE OUTRA', -30_000, 'sessao-alheia')
+  await clearReal($, c, 'sessao-atual')
+  await c.relogio.advance(3_000)
+  expect(c.disco.has('_tela-p100-sessao-alheia.json')).toBe(true)
+  expect(c.removidos.some(p => p.includes('sessao-alheia'))).toBe(false)
+})
+
+test('recap por sid: copia de outra sessao com mais de 60 s e apagada', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  c.tela.v = copia(c, 'DE OUTRA', -61_000, 'sessao-alheia')
+  await clearReal($, c, 'sessao-atual')
+  await c.relogio.advance(3_000)
+  expect(c.disco.has('_tela-p100-sessao-alheia.json')).toBe(false)
+})
+
+test('recap por sid: a copia alheia deixa de ser reivindicada e devolvida a cada passo', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  c.tela.v = copia(c, 'DE OUTRA', -30_000, 'sessao-alheia')
+  await clearReal($, c, 'sessao-atual')
+  await c.relogio.advance(5_000)
+  expect(c.renomeados.filter(n => n.includes('sessao-alheia'))).toEqual([])
+  c.tela.v = copia(c, 'MINHA', 0, 'sessao-atual')
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: 'MINHA' })).toBeDefined()
+  expect(c.renomeados.every(n => n === '_tela-p100-sessao-atual.json')).toBe(true) // so tenta a propria
 })
 
 test('recap laudo8 D2: dois /clear seguidos, o produtor do A (vazio) termina depois do B (com recap): o recap do B continua na tela', async ($, on) => {
@@ -4711,9 +4746,9 @@ test('recap laudo8 D2: dois /clear seguidos, o produtor do A (vazio) termina dep
 
 test('recap do /clear: copia acima de 64 KiB e ignorada e apagada sem ser lida', async ($, on) => {
   const c = await auto($, on, { ligado: false })
-  c.tela.v = copia(c)
   c.tamanho.v = 70_000
   await clearReal($, c)
+  c.tela.v = copia(c)
   await c.relogio.advance(1_000)
   expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeUndefined()
   expect(c.removidos.some(p => p.endsWith('.lido'))).toBe(true)
@@ -4725,6 +4760,6 @@ test('copiaDoRecap e arquivoTela: versao, texto e caracteres de controle; o arqu
   expect(copiaDoRecap('{"v":1,"ts":10,"sid":"s1","tela":"  "}')).toEqual({ ts: 10, sid: 's1', tela: '' }) // vazia: nada a mostrar, mas e a copia dela
   expect(copiaDoRecap('{"v":1,"ts":10,"tela":"a"}')).toEqual({ ts: 10, sid: null, tela: 'a' }) // sem sid: nenhuma sessao a reivindica
   expect(copiaDoRecap('nao e json')).toBeNull()
-  expect(arquivoTela(true, { LOCALAPPDATA: 'C:\\L' }, null, 'p7')).toBe('C:\\L\\sync_relay\\_tela-p7.json')
+  expect(arquivoTela(true, { LOCALAPPDATA: 'C:\\L' }, null, 'p7-s1')).toBe('C:\\L\\sync_relay\\_tela-p7-s1.json')
   expect(arquivoTela(false, {}, '/home/a', 'p7')).toBe('/home/a/.local/state/sync_relay/_tela-p7.json')
 })
