@@ -4690,6 +4690,18 @@ test('recap D2: copia tolerada de antes do /clear cede lugar a mais nova durante
   expect(await olhar($, { type: 'Text', text: 'RECAP ATRASADO' })).toBeUndefined()
 })
 
+test('recap D4: copia vazia mais nova (um /clear sem nada a mostrar) apaga o recap exibido', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  c.tela.v = copia(c, 'RECAP ANTERIOR', -1_000)
+  await clearReal($, c, c.sid.v)
+  await c.relogio.advance(3_000)
+  expect(await olhar($, { type: 'Text', text: 'RECAP ANTERIOR' })).toBeDefined()
+  c.tela.v = copia(c, '', 1_000) // o /clear seguinte, sem passagem e sem cadeado, grava a copia vazia
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: 'RECAP ANTERIOR' })).toBeUndefined()
+  expect(c.tela.v).toBeNull() // consumida
+})
+
 test('recap do /clear: copia acima de 64 KiB e ignorada e apagada sem ser lida', async ($, on) => {
   const c = await auto($, on, { ligado: false })
   c.tela.v = copia(c)
@@ -4703,7 +4715,7 @@ test('recap do /clear: copia acima de 64 KiB e ignorada e apagada sem ser lida',
 test('copiaDoRecap e arquivoTela: versao, texto e caracteres de controle; o arquivo fica ao lado do learned.json', () => {
   expect(copiaDoRecap(JSON.stringify({ v: 1, ts: 10, tela: 'a\u001b[31m\nb\u0007' }), 9_000)).toEqual({ ts: 10, tela: 'a[31m\nb' })
   expect(copiaDoRecap('{"v":2,"ts":10,"tela":"a"}', 0)).toBeNull()
-  expect(copiaDoRecap('{"v":1,"ts":10,"tela":"  "}', 0)).toBeNull()
+  expect(copiaDoRecap('{"v":1,"ts":10,"tela":"  "}', 0)).toEqual({ ts: 10, tela: '' }) // vazia: nada a mostrar, mas e a geracao mais nova
   expect(copiaDoRecap('nao e json', 0)).toBeNull()
   expect(arquivoTela(true, { LOCALAPPDATA: 'C:\\L' }, null, 'p7')).toBe('C:\\L\\sync_relay\\_tela-p7.json')
   expect(arquivoTela(false, {}, '/home/a', 'p7')).toBe('/home/a/.local/state/sync_relay/_tela-p7.json')

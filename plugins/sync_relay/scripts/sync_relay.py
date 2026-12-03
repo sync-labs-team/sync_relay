@@ -1746,10 +1746,10 @@ RECAP_NEGRITO = re.compile(r"(?<![\w*/\\])\*\*([^\W_](?:[^*/\\`]*[^\s*/\\`])?)\*
 
 
 def _linha_visivel(v, n=160):
-    """The line cut to n characters, or None if it holds a terminal control, bidi/format, line separator or lone surrogate."""
+    """The line cut to n characters (n=None: not cut), or None if it holds a terminal control, bidi/format, line separator or lone surrogate."""
     if any(category(c) in ("Cc", "Cf", "Zl", "Zp", "Cs") for c in v):
         return None
-    return v if len(v) <= n else v[:n - 1] + "\u2026"
+    return v if n is None or len(v) <= n else v[:n - 1] + "\u2026"
 
 
 MAX_RESUMO_TELA = 280  # UTF-16 units of the summary shown on the screen (without the label)
@@ -1761,7 +1761,30 @@ def _resumo_tela(v, n=MAX_RESUMO_TELA):
     if _u16(v) <= n:
         return v
     c = _cortar(v, n - 1)
-    return (c if v[len(c):len(c) + 1] == " " else c.rpartition(" ")[0] or c).rstrip() + "\u2026"
+    if v[len(c):len(c) + 1] != " ":
+        c = c.rpartition(" ")[0] or _recuar_grupo(v, c)  # an ordinary space only: the NBSP after "#N" is not a cut point
+    return c.rstrip() + "\u2026"
+
+
+def _dentro_de_grupo(antes, proximo):
+    """True when a cut between the text `antes` and the character `proximo` would split a visible unit (emoji sequence, flag, letter + accent)."""
+    o = ord(proximo)
+    if (category(proximo) in ("Mn", "Me") or o == 0x200D or 0xFE00 <= o <= 0xFE0F or 0xE0100 <= o <= 0xE01EF
+            or 0x1F3FB <= o <= 0x1F3FF or 0xE0020 <= o <= 0xE007F or antes[-1:] == "\u200d"):
+        return True
+    if not 0x1F1E6 <= o <= 0x1F1FF:
+        return False
+    ri = len(antes) - len(antes.rstrip("".join(chr(x) for x in range(0x1F1E6, 0x1F200))))  # regional indicators pair up from the left
+    return ri % 2 == 1
+
+
+def _recuar_grupo(v, c):
+    """Hard cut of a word longer than the limit: back off while the boundary falls inside a grapheme-like group.
+    shortcut: approximates grapheme clusters (combining marks, ZWJ, variation selectors, skin tones, tags, flags);
+    switch to a real UAX #29 implementation if the standard library or a dependency ever offers one."""
+    while c and len(c) < len(v) and _dentro_de_grupo(c, v[len(c)]):
+        c = c[:-1]
+    return c
 
 
 def recap_da_passagem(texto, t):
@@ -1797,7 +1820,7 @@ def recap_da_passagem(texto, t):
                 if chave == "estado" or m:
                     v = (m[1] if m else linha).strip()
                     v = RECAP_NEGRITO.sub(r"\1", v)  # only **paired** bold; a loose ** (2**3) stays
-                    v = _linha_visivel(v)
+                    v = _linha_visivel(v, None)  # validated here, cut once at the end (_resumo_tela)
                     if v is None:
                         continue  # terminal control or bidi: never shown
                     fora.append(v)
@@ -1806,7 +1829,7 @@ def recap_da_passagem(texto, t):
         estado, prox, pend = itens("estado"), itens("prox"), itens("pend")
         # one logical line per section: the Remote Control app puts "<hook> says:" before EVERY line of a systemMessage
         if not estado and primeira:
-            v = _linha_visivel(RECAP_NEGRITO.sub(r"\1", re.sub(r"^\s*(?:[-*+]|[0-9]{1,3}[.)])\s+", "", primeira.strip())))
+            v = _linha_visivel(RECAP_NEGRITO.sub(r"\1", re.sub(r"^\s*(?:[-*+]|[0-9]{1,3}[.)])\s+", "", primeira.strip())), None)
             estado = [v] if v else []
         linhas = [t("handoff_summary_title") + ": " + _resumo_tela(" ".join(estado[:RECAP_MAX["estado"]]))] if estado else []
         cont = ([t("recap_count_todo", n=len(prox))] if prox else []) + (
@@ -2297,8 +2320,8 @@ def processar(d, cli, env, home, nt):
                 if resumo:  # one line: the Remote Control app prefixes each line
                     resumo = t("handoff_summary_title") + ": " + _resumo_tela(" · ".join(re.sub(r"^\s*[-*]\s+", "", x).strip() for x in resumo.splitlines() if x.strip()))
                 aviso = {**(aviso or {}), "systemMessage": "\n".join(x for x in (resumo, recap, (aviso or {}).get("systemMessage")) if x)}
-            if cli == "claude" and d.get("source") == "clear" and (aviso or {}).get("systemMessage"):  # also the lock line alone: /clear draws nothing by itself
-                gravar_tela(chave, env, home, nt, aviso["systemMessage"])
+            if cli == "claude" and d.get("source") == "clear":  # every /clear writes its copy, empty if nothing shows: the newest generation replaces an older one
+                gravar_tela(chave, env, home, nt, (aviso or {}).get("systemMessage") or "")
             return _com_aviso(contexto(evento, "\n\n".join(partes)) if partes else None, aviso), mover
         except Exception as e:  # claimed but nothing will be printed: give it back, fail open
             if cli == "claude" and d.get("source") == "clear":

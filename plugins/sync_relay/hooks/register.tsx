@@ -228,7 +228,7 @@ export function arquivoTela(windows: boolean, env: Env, home: string | null, cha
 
 /**
  * The core's timestamp and sanitized recap lines, or null: not JSON, another version, written before this /clear (`desde`, ms;
- * a copy the band never read must not show at a later /clear) or no text. Control characters other than the line break are dropped.
+ * a copy the band never read must not show at a later /clear) or no text field. Control characters other than the line break are dropped.
  */
 export function copiaDoRecap(bruto: string, desde: number): { ts: number; tela: string } | null {
   try {
@@ -236,7 +236,7 @@ export function copiaDoRecap(bruto: string, desde: number): { ts: number; tela: 
     // shortcut: the hook may run before the mod sees /clear, so allow 2 s; use a destination token when the engine guarantees event ordering.
     if (e?.v !== 1 || typeof e.ts !== 'number' || !Number.isFinite(e.ts) || e.ts * 1000 < desde - 2000 || typeof e.tela !== 'string') return null
     const tela = e.tela.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '').slice(0, 4000).split('\n').slice(0, 12).join('\n').trim()
-    return tela === '' ? null : { ts: e.ts, tela }
+    return { ts: e.ts, tela } // empty: that /clear had nothing to show, but it is the newest generation and replaces an older copy
   } catch {
     return null
   }

@@ -825,13 +825,33 @@ class Passagem(Limpo):
                     self.assertIn("Pending: review DEMO-36.", visible)
                     self.assertTrue(ctx(out).endswith(body))
 
-    def test_resumo_visivel_rejeita_controles_do_terminal(self):
-        for invalido in ("\x1b[31mcheck logs", "left\u202eright", "\n".join(["- line"] * 11), "x" * 1201):
+    INVALIDOS = ("\x1b[31mcheck logs", "left‮right", "\n".join(["- line"] * 11), "x" * 1201)
+
+    def bloco_invalido(self, invalido):
+        return "<!-- sync-relay-summary -->\n- Next: " + invalido + "\n<!-- /sync-relay-summary -->\n"
+
+    def test_resumo_com_controles_ou_acima_do_limite_e_recusado(self):  # the block itself is refused
+        for invalido in self.INVALIDOS:
             with self.subTest(invalido=invalido[:20]):
-                self.escreve("<!-- sync-relay-summary -->\n- Next: " + invalido + "\n<!-- /sync-relay-summary -->\n")
+                self.assertEqual(relay.resumo_da_passagem(self.bloco_invalido(invalido)), "")
+
+    def test_linha_que_substitui_o_resumo_recusado_sai_sem_controle(self):
+        for invalido in self.INVALIDOS:
+            with self.subTest(invalido=invalido[:20]):
+                self.escreve(self.bloco_invalido(invalido))
+                tela = rodar("claude", SS, CLI)["systemMessage"]
+                self.assertFalse([c for c in tela if c != "\n" and relay.category(c) in ("Cc", "Cf", "Zl", "Zp")])
+                self.assertNotIn("check logs", tela)  # a line with a control is dropped whole, not cleaned
+                self.assertNotIn("leftright", tela)
+
+    def test_contexto_do_modelo_continua_com_o_texto_original_do_resumo_recusado(self):
+        for invalido in self.INVALIDOS:
+            with self.subTest(invalido=invalido[:20]):
+                corpo = self.bloco_invalido(invalido)
+                self.escreve(corpo)
                 r = rodar("claude", SS, CLI)
-                self.assertNotIn("line · line", r["systemMessage"])  # the block is refused (the first line may stand in under the same label)
                 self.assertIn("first reply", ctx(r))
+                self.assertTrue(ctx(r).endswith(corpo))
 
     def test_resumo_no_fim_do_arquivo_e_visivel_com_trava_desligada(self):
         p = self.escreve("")
@@ -1451,6 +1471,34 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         curto = "<!-- sync-relay-summary -->\n- curto\n<!-- /sync-relay-summary -->\n"
         self.assertEqual(self.msg("claude", "pt-BR", curto, self.OFF).splitlines()[0], "Resumo da passagem: curto")
 
+    def test_resumo_do_estado_nao_e_cortado_em_160_antes_do_limite_de_280(self):  # laudo7 D1
+        texto = "word " * 31 + "additional"
+        linha = self.msg("claude", "en", "## Current state\n" + texto + "\n", self.OFF).splitlines()[0]
+        self.assertEqual(linha, "Handoff summary: " + texto)
+
+    def test_resumo_nao_parte_agrupamento_de_grafemas_no_corte(self):  # laudo7 D2
+        casos = {"tom de pele": ("a" * 276 + "\U0001F44D\U0001F3FD" + "b" * 20, "a" * 276),
+                 "bandeira": ("a" * 277 + "\U0001F1E7\U0001F1F7" + "b" * 20, "a" * 277),
+                 "acento combinante": ("a" * 278 + "é" + "b" * 20, "a" * 278),
+                 "ZWJ": ("a" * 274 + "\U0001F468‍\U0001F469‍\U0001F467" + "b" * 10, "a" * 274)}
+        for nome, (entrada, esperado) in casos.items():
+            with self.subTest(nome):
+                r = relay._resumo_tela(entrada)
+                self.assertEqual(r, esperado + "…")
+                self.assertLessEqual(relay._u16(r), 280)
+
+    def test_resumo_palavra_de_300_caracteres_e_cortada_a_seco_dentro_do_limite(self):  # laudo7 D2
+        r = relay._resumo_tela("a" * 300)
+        self.assertEqual(r, "a" * 279 + "…")
+        self.assertEqual(relay._u16(r), 280)
+
+    def test_resumo_nbsp_depois_de_numero_nao_e_ponto_de_corte(self):  # laudo7 D2
+        r = relay._resumo_tela("#5 " + "y" * 300)
+        self.assertTrue(r.startswith("#5 yyy"))
+        self.assertEqual(relay._u16(r), 280)
+        r = relay._resumo_tela("x" * 270 + " #5 tail words here")  # the cut is the ordinary space after "tail", never the NBSP
+        self.assertEqual(r, "x" * 270 + " #5 tail…")
+
     def test_numero_da_tarefa_nao_fica_sozinho_no_fim_da_linha(self):  # proof 03/12 (3): "#5" alone at the end of a row
         corpo = "<!-- sync-relay-summary -->\n- Faltam as tarefas #1 a #6 e o item #12 da lista\n<!-- /sync-relay-summary -->\n"
         linha = self.msg("claude", "pt-BR", corpo, self.OFF).splitlines()[0]
@@ -1465,6 +1513,17 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         self.assertEqual(out["systemMessage"], EN["lock_hint"])
         self.assertEqual(json.loads(tela.read_text("utf-8"))["tela"], EN["lock_hint"])
         tela.unlink()
+
+    def test_clear_sem_passagem_e_sem_cadeado_grava_copia_vazia(self):  # laudo7 D4: the newest generation replaces the older copy
+        tela = PADRAO.parent / "_tela-p44.json"
+        tela.unlink(missing_ok=True)
+        env = {**CLI, "SYNC_RELAY_LANG": "en", "CLAUDE_PID": "44", "SYNC_RELAY_MODE": "off"}
+        rodar("claude", {**SS, "source": "clear"}, env)
+        self.assertEqual(json.loads(tela.read_text("utf-8"))["tela"], "")
+        tela.unlink()
+        for origem in ("startup", "resume"):
+            rodar("claude", {**SS, "source": origem}, env)
+            self.assertFalse(tela.exists())
 
     def test_o_idioma_resolvido_vai_para_o_mod_em__lang_json(self):  # proof 03/12: toast in English next to a pt-BR band
         arq = BASE / "_lang.json"
@@ -1543,11 +1602,11 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         texto = "\ufeff# Handoff\r\n## Current state\r\nDoing X\r\n## Next steps\r\n- do Y\r\n"
         self.assertEqual(self.msg("claude", "en", texto, self.OFF), 'Handoff summary: Doing X\n1 to do \u00b7 say "continue" to resume')
 
-    def test_linha_longa_corta_em_160(self):
+    def test_linha_longa_corta_so_no_limite_de_280(self):
         m = self.msg("claude", "en", "## Current state\n" + "a" * 300 + "\n", self.OFF)
-        self.assertEqual(m.splitlines()[0], "Handoff summary: " + "a" * 159 + "\u2026")
-        m = self.msg("claude", "en", "## Current state\n" + "a" * 160 + "\n", self.OFF)
-        self.assertEqual(m.splitlines()[0], "Handoff summary: " + "a" * 160)
+        self.assertEqual(m.splitlines()[0], "Handoff summary: " + "a" * 279 + "\u2026")
+        m = self.msg("claude", "en", "## Current state\n" + "a" * 280 + "\n", self.OFF)
+        self.assertEqual(m.splitlines()[0], "Handoff summary: " + "a" * 280)
 
     def test_titulos_em_qualquer_idioma_valem_em_qualquer_sessao(self):
         m = self.msg("claude", "pt-BR", "## Current state\nDoing X\n## Pendientes\n- p\n## Pr\u00f3ximos passos\n- n\n", self.OFF)
