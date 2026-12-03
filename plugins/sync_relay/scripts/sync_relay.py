@@ -1975,16 +1975,18 @@ def registrar_clear(base, evento, pid, t0, resultado, prazo=None):
         if prazo is not None and time.monotonic() >= prazo:
             return
         pasta = pasta_segura(os.path.join(base, "stats"), True)
-        if pasta is None:
+        if pasta is None or (prazo is not None and time.monotonic() >= prazo):
             return
         arq = os.path.join(pasta, "clear.log")
         res = re.sub(r"[^A-Za-z0-9_:-]", "?", str(resultado))[:60]
         pid = pid if re.fullmatch(r"[0-9]{1,10}", pid or "") else "-"
         nova = "%s %s pid=%s ms=%d %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), evento, pid,
                                             max(0, round((time.monotonic() - t0) * 1000)), res)
+        if prazo is not None and time.monotonic() >= prazo:
+            return
         with open(arq, "ab") as f:
             f.write(nova.encode("ascii"))
-        if os.path.getsize(arq) > LIMITE_LOG_CLEAR:
+        if os.path.getsize(arq) > LIMITE_LOG_CLEAR and (prazo is None or time.monotonic() < prazo):
             with open(arq, "rb") as f:
                 ultimas = f.read().decode("ascii", "replace").splitlines()[-MAX_LOG_CLEAR:]
             tmp = "%s.%d.tmp" % (arq, os.getpid())

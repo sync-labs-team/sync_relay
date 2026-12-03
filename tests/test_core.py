@@ -3587,6 +3587,18 @@ class LogDoClear(RecapSemPassagem):
             relay.registrar_clear(t, "SessionEnd", "42", time.monotonic(), "gravou", time.monotonic() + 60)
             self.assertTrue(Path(t, "stats", "clear.log").exists())
 
+    def test_prazo_vence_ao_preparar_pasta(self):
+        from unittest import mock
+        preparar = relay.pasta_segura
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(relay.time, "monotonic", return_value=0) as relogio:
+            def demora(*args):
+                pasta = preparar(*args)
+                relogio.return_value = 2
+                return pasta
+            with mock.patch.object(relay, "pasta_segura", side_effect=demora):
+                relay.registrar_clear(t, "SessionEnd", "42", 0, "gravou", 0.9)
+            self.assertFalse(Path(t, "stats", "clear.log").exists())
+
     def test_sessionend_vencido_nao_registra(self):  # the hook never passes its deadline because of the log
         from unittest import mock
         d = {"hook_event_name": "SessionEnd", "reason": "clear", "session_id": self.A, "transcript_path": self.sessao(*self.basico()), "cwd": "C:\\Proj\\A"}
@@ -3615,12 +3627,14 @@ class LogDoClear(RecapSemPassagem):
     def test_falha_ao_aparar_nao_deixa_temporario(self):
         from unittest import mock
         with tempfile.TemporaryDirectory() as t:
-            for _ in range(200):
+            pasta = Path(t, "stats")
+            pasta.mkdir()
+            linha = b"2026-12-03T00:00:00Z SessionEnd pid=42 ms=0 gravou\n"
+            (pasta / "clear.log").write_bytes(linha * (relay.LIMITE_LOG_CLEAR // len(linha) + 1))
+            with mock.patch.object(relay.os, "replace", side_effect=OSError("x")) as replace:
                 relay.registrar_clear(t, "SessionEnd", "42", time.monotonic(), "gravou")
-            with mock.patch.object(relay.os, "replace", side_effect=OSError("x")):
-                for _ in range(3):
-                    relay.registrar_clear(t, "SessionEnd", "42", time.monotonic(), "gravou")
-            self.assertEqual(os.listdir(Path(t, "stats")), ["clear.log"])
+            replace.assert_called()
+            self.assertEqual(os.listdir(pasta), ["clear.log"])
 
     def test_falha_do_log_nao_quebra_o_gancho(self):
         self.BASE.mkdir(parents=True, exist_ok=True)
