@@ -41,6 +41,8 @@ Delivery rules:
 
 File names are `<readable part>-<h8>`, plus `-<first 8 characters of the session id>` on Claude Code. The readable part is the working directory in lowercase with every run of other characters turned into `-`, the last 60 characters. `h8` is the FNV-1a 32-bit hash of the UTF-8 bytes of the directory, so `my_app`, `my-app` and `My App` get different files.
 
+- Codex jobs on Claude Code: the `SessionEnd` hook of the Codex plugin runs on every `/clear` and drops that session's jobs from its state; on Windows its `taskkill /PID` can fail under Git Bash and leave the job running orphaned, outside `/codex:status`. So the handoff request and the switch warning tell the model (and you) to run `/codex:status` first and collect (`/codex:result`) or cancel (`/codex:cancel`) each live job before `/clear`. Text only; sync_relay does not read the Codex plugin's state.
+
 ### Permission for the handoff write
 
 On Claude Code, the plugin pre-approves one tool call: the `Write` of the session's own handoff file. All of these must hold: the main session; a valid `CLAUDE_PID` and a `_req-<PID>.txt` marker at most 10 minutes old; the path equals `<folder>/<name in the marker>`, with no `..` and no NTFS alternate stream; the folder is safe and the target is not a link; at most 8,000 characters. It applies in every mode. Your `deny` and `ask` rules still apply. Any other write follows the normal permission flow.

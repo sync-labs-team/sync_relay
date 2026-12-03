@@ -50,3 +50,18 @@ class FraseDeRecriarTarefas(unittest.TestCase):
             with self.subTest(lang=lang):
                 self.assertIn("{tool}", m["handoff_tasks"])
                 self.assertLess(len(m["handoff_tasks"]), 260)
+
+
+class AvisoDeJobsDoCodex(unittest.TestCase):
+    """O /clear dispara o SessionEnd do plugin Codex do Claude Code, que deixa job vivo orfao no Windows."""
+
+    def test_passagem_e_aviso_de_parada_citam_codex_status(self):
+        catalogues = Path(__file__).resolve().parent.parent / "plugins" / "sync_relay" / "messages"
+        for lang in ("en", "pt-BR", "es"):
+            m = json.loads((catalogues / f"{lang}.json").read_text("utf-8"))
+            for chave in ("handoff_request", "stop_warning"):
+                with self.subTest(lang=lang, chave=chave):
+                    self.assertIn("/codex:status", m[chave])
+            with self.subTest(lang=lang, chave="handoff_request-acoes"):
+                for cmd in ("/codex:result", "/codex:cancel"):
+                    self.assertIn(cmd, m["handoff_request"])
