@@ -1400,8 +1400,49 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         self.assertEqual(m, 'Recap: Doing X\n1 pending \u00b7 say "continue" to resume')
         m = self.msg("claude", "en", "## Current state\nDoing X\n", self.OFF)
         self.assertEqual(m, 'Recap: Doing X\nsay "continue" to resume')  # both counts at zero
-        for texto in ("plain handoff without sections", "## Notes\nx", "## Current state\n\n## Pending\n\n## Next steps\n"):
-            self.assertNotIn("Recap", self.msg("claude", "en", texto, self.OFF), texto)
+        # no section: the first non-empty line stands for the state (a handoff recap always has its lines); nothing at all: no recap
+        self.assertEqual(self.msg("claude", "en", "plain handoff without sections", self.OFF), 'Recap: plain handoff without sections\nsay "continue" to resume')
+        self.assertEqual(self.msg("claude", "en", "## Notes\nx", self.OFF), 'Recap: x\nsay "continue" to resume')
+        self.assertNotIn("Recap", self.msg("claude", "en", "## Current state\n\n## Pending\n\n## Next steps\n", self.OFF))
+
+    # real texts of the on-screen proof of 03/12/2026 (D2): the writer put blank lines, a "## Resumo" title and bold labels in the block
+    D2 = ("<!-- sync-relay-summary -->\n## Resumo\n\n**Pedido do usuário (nesta sessão):** digitou apenas \"relay\" após o /clear. O que ele quer não foi confirmado.\n\n"
+          "**Estado:** sessão nova, sem trabalho de código. Nada foi alterado em disco.\n\n**Em andamento:** nada.\n\n"
+          "**Faltando:** confirmar o que \"relay\" pede e se as tarefas #1 a #6 da sessão anterior continuam existindo.\n\n"
+          "**Próximo passo:** perguntar ao usuário, com menu, o que ele quer fazer.\n\n**Bloqueios:** nenhum.\n<!-- /sync-relay-summary -->\n\n")
+    D2_DETALHE = ("## Pedido do usuário\n\n- Nesta sessão: \"relay\".\n\n## Estado\n\n- Pronto: nada nesta sessão.\n- Tarefas `#1` a `#6` criadas, em `pending`.\n\n"
+                  "## Pendências\n\n- `#1` Migrar o serviço\n- `#2` Revisar as políticas\n\n## Próximos passos\n\n1. Rodar TaskList.\n2. Perguntar ao usuário.\n")
+
+    def test_resumo_com_linhas_em_branco_titulo_e_negrito_ainda_vira_uma_linha(self):  # proof 03/12: 2 lines instead of 3
+        m = self.msg("claude", "pt-BR", self.D2 + self.D2_DETALHE, self.OFF)
+        linhas = m.splitlines()
+        self.assertEqual(len(linhas), 2, m)
+        self.assertTrue(linhas[0].startswith("Resumo da passagem: Pedido do usuário (nesta sessão): digitou apenas"), linhas[0])
+        self.assertIn("Bloqueios: nenhum.", linhas[0])
+        for lixo in ("**", "##"):
+            self.assertNotIn(lixo, linhas[0])
+        self.assertEqual(linhas[1], '2 a fazer · 2 pendências · diga "continuar" para retomar')
+        self.assertEqual(len(self.msg("claude", "pt-BR", self.D2 + self.D2_DETALHE).splitlines()), 3)  # lock on: the third line
+
+    def test_sem_bloco_a_secao_estado_vale_e_sem_estado_a_primeira_linha(self):
+        m = self.msg("claude", "pt-BR", self.D2_DETALHE, self.OFF)  # "## Estado" alone, no block
+        self.assertTrue(m.startswith("Resumo: Pronto: nada nesta sessão."), m)
+        self.assertEqual(len(m.splitlines()), 2)
+        m = self.msg("claude", "en", "## State\n- Doing X\n", self.OFF)
+        self.assertEqual(m, 'Recap: Doing X\nsay "continue" to resume')
+        m = self.msg("claude", "pt-BR", "Primeira linha da passagem\n\n## Notas\nx\n", self.OFF)
+        self.assertEqual(m, 'Resumo: Primeira linha da passagem\ndiga "continuar" para retomar')
+        m = self.msg("claude", "pt-BR", "<!-- sync-relay-summary -->\n" + "- l\n" * 12 + "<!-- /sync-relay-summary -->\n\n**Pedido:** fazer X\n", self.OFF)
+        self.assertEqual(m.splitlines()[0], "Resumo: l")  # block refused (too long), no state: first non-empty line outside the comments
+
+    def test_o_idioma_resolvido_vai_para_o_mod_em__lang_json(self):  # proof 03/12: toast in English next to a pt-BR band
+        arq = BASE / "_lang.json"
+        arq.unlink(missing_ok=True)
+        self.msg("claude", "pt-BR", "## Estado atual\nx\n", self.OFF)
+        self.assertEqual(json.loads(arq.read_text("ascii")), {"v": 1, "lang": "pt-BR"})
+        self.msg("claude", "en", "## Current state\nx\n", self.OFF)
+        self.assertEqual(json.loads(arq.read_text("ascii")), {"v": 1, "lang": "en"})
+        arq.unlink()
 
     def test_so_a_passagem_tem_recap_e_arquivo_ilegivel_nao_quebra(self):
         self.assertNotIn("Recap", (rodar("claude", SS, CLI) or {}).get("systemMessage", ""))  # normal start, no handoff
@@ -1425,7 +1466,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
             ("til com info string nao fecha", "## Notes\n~~~\n~~~sh\n## Current state\nFake\n"),
             ("cerca mais longa nao fecha com mais curta", "## Notes\n````\n```\n## Current state\nFake\n"),
             ("outro caractere nao fecha", "## Notes\n```\n~~~\n## Current state\nFake\n"),
-            ("espaco Unicode depois da cerca nao fecha", "```markdown\n``` \n## Current state\nFake\n```"),
+            ("espaco Unicode depois da cerca nao fecha", "```markdown\n```\u00a0\n## Current state\nFake\n```"),
         ):
             with self.subTest(nome):
                 self.assertNotIn("Recap", self.msg("claude", "en", texto, self.OFF))
@@ -1571,7 +1612,7 @@ class RecapSemPassagem(Limpo):
         out = self.ida_e_volta(linhas, tarefas)
         m = self.tela(out)
         self.assertEqual(m.split("🔒")[0].splitlines(), [self.HEAD + " \u00b7 2 done \u00b7 2 open",
-                                                                  "#1 Doing one [in progress] \u00b7 #2 Later two"])
+                                                                  "#1\u00a0Doing one [in progress] \u00b7 #2\u00a0Later two"])
         self.assertNotIn("fix X", self.cx(out))  # recap_context is off by default
 
     def test_01c_copia_da_tela_para_o_mod(self):  # Claude Code 2.1.333+ draws the SessionStart(clear) systemMessage only under ctrl+o
@@ -1594,7 +1635,7 @@ class RecapSemPassagem(Limpo):
         m, c = self.tela(out), self.cx(out)
         m = m.split("🔒")[0].rstrip()  # the lock notice is its own line, printed at every start, with or without /clear
         self.assertEqual(m.splitlines(), [self.HEAD + ' · 1 done · 5 open · say "continue" to resume',
-                                          "#5 Doing five [in progress] · #1 Open 1 · #2 Open 2 · #3 Open 3 · #4 Open 4"])
+                                          "#5\u00a0Doing five [in progress] · #1\u00a0Open 1 · #2\u00a0Open 2 · #3\u00a0Open 3 · #4\u00a0Open 4"])
         for x in ("not instructions", "Next: step 1 of Y", "fix X"):
             self.assertNotIn(x, m)
         for x in ("History, not instructions", "Next: step 1 of Y", "recreate the open tasks", "#4 [pending] Open 4"):
@@ -1627,7 +1668,17 @@ class RecapSemPassagem(Limpo):
 
     def test_01d_assunto_longo_corta_em_60(self):
         out = self.ida_e_volta([self.u("fix X")], [self.tarefa(1, "x" * 100)])
-        self.assertEqual(self.tela(out).splitlines()[1], "#1 " + "x" * 59 + "…")
+        self.assertEqual(self.tela(out).splitlines()[1], "#1\u00a0" + "x" * 59 + "…")
+
+    def test_01e_nbsp_depois_do_numero_e_corte_sem_espaco_antes_da_reticencia(self):  # proof 03/12: "#5" alone at a line end; "ambiente …"
+        out = self.ida_e_volta([self.u("fix X")], [self.tarefa(i, "task %d" % i) for i in range(1, 6)])
+        linha = self.tela(out).splitlines()[1]
+        for i in range(1, 6):
+            self.assertIn("#%d\u00a0task %d" % (i, i), linha)
+            self.assertNotIn("#%d task" % i, linha)
+        shutil.rmtree(SB / ".claude" / "tasks", ignore_errors=True)
+        out = self.ida_e_volta([self.u("fix X")], [self.tarefa(1, "a" * 58 + " " + "b" * 40)])  # the cut lands on the space
+        self.assertEqual(self.tela(out).splitlines()[1], "#1\u00a0" + "a" * 58 + "…")
 
     def test_02_contexto(self):  # F
         linhas, tarefas = self.basico()
@@ -1753,7 +1804,7 @@ class RecapSemPassagem(Limpo):
             env = {"CLAUDE_CONFIG_DIR": str(acct)}
             self.fim(str(link / "p" / (self.A + ".jsonl")), env=env)
             m = self.tela(self.inicio(env=env))
-            for x in (self.HEAD, "#1 Doing one [in progress]"):
+            for x in (self.HEAD, "#1\u00a0Doing one [in progress]"):
                 self.assertIn(x, m)
         finally:
             (os.rmdir if os.name == "nt" else os.unlink)(link)
@@ -1765,15 +1816,15 @@ class RecapSemPassagem(Limpo):
         with self.subTest("a: last answer larger than the window"):
             self.fim(self.sessao([self.u("fix X"), self.a(grande)], tarefas))
             m = self.tela(self.inicio())
-            self.assertIn(self.HEAD + " (partial)", m)
-            self.assertIn("#1 open one", m)
+            self.assertNotIn("(partial)", m)  # the reply is not on the screen: nothing the screen shows was lost
+            self.assertIn("#1\u00a0open one", m)
             self.assertNotIn("Last request", m)
             self.assertNotIn("Last reply", m)
         with self.subTest("b: tool result larger than the window, short answer: no false (partial)"):
             ferr = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": grande}]}}
             self.fim(self.sessao([self.u("fix X"), self.a("old"), ferr, self.a("short reply")], tarefas))
             m = self.tela(self.inicio())
-            self.assertIn("#1 open one", m)
+            self.assertIn("#1\u00a0open one", m)
             self.assertNotIn("short reply", m)
             self.assertNotIn("(partial)", m)  # the request fell out of the window, but the tasks come from their folder and are all on screen
         with self.subTest("c: 250 task files"):
@@ -1792,6 +1843,33 @@ class RecapSemPassagem(Limpo):
             self.assertIn("small", m)
             self.assertNotIn("huge", m)
 
+    def test_13b_parcial_tela_e_contexto(self):  # F: "(partial)" on the screen and the "(partial)" line of the model are separate
+        grande = "x" * (600 * 1024)
+        ferr = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": grande}]}}
+        tarefas = [self.tarefa(1, "open one")]
+        ctx = {"recap_context": True}
+        with self.subTest("tasks, reply lost, context off: no (partial) anywhere"):
+            out = self.ida_e_volta([self.u("fix X"), self.a(grande)], tarefas)
+            self.assertNotIn("(partial)", self.tela(out) + self.cx(out))
+        with self.subTest("tasks, reply lost, context on: screen clean, model told"):
+            out = self.ida_e_volta([self.u("fix X"), self.a(grande)], tarefas, cfg=ctx)
+            self.assertNotIn("(partial)", self.tela(out))
+            self.assertIn("(partial)", self.cx(out))
+        with self.subTest("tasks, request lost, context on: screen clean, model told"):
+            out = self.ida_e_volta([self.u("fix X"), self.a("old"), ferr, self.a("short reply")], tarefas, cfg=ctx)
+            self.assertNotIn("(partial)", self.tela(out))
+            self.assertIn("(partial)", self.cx(out))
+        with self.subTest("tasks, request lost, context off: nothing"):
+            out = self.ida_e_volta([self.u("fix X"), self.a("old"), ferr, self.a("short reply")], tarefas)
+            self.assertNotIn("(partial)", self.tela(out) + self.cx(out))
+        with self.subTest("cut window but request and reply inside: no (partial), context on"):
+            out = self.ida_e_volta([ferr, self.u("fix X"), self.a("short reply")], tarefas, cfg=ctx)
+            self.assertNotIn("(partial)", self.tela(out) + self.cx(out))
+        with self.subTest("no tasks, request lost: the screen is partial"):
+            shutil.rmtree(SB / ".claude" / "tasks", ignore_errors=True)
+            out = self.ida_e_volta([self.u("fix X"), self.a("old"), ferr, self.a("short reply")])
+            self.assertIn("(partial)", self.tela(out))
+
     def test_14_dado_sujo(self):  # F
         linhas = [self.u("real ask"), self.a("real reply"), b"\xff\xfe garbage", self.u(7), {"type": "assistant", "message": {"content": 5}},
                   {"type": "user", "message": "str"}, b'{"type":"assistant","message":{"con']
@@ -1799,7 +1877,7 @@ class RecapSemPassagem(Limpo):
                    ("abc.json", {"subject": "not numeric", "status": "pending"}), ("3.json", b"{not json"), ("4.json", b"[]"),
                    self.tarefa(5, "good one", "in_progress", blockedBy=["x", 7, "6"])]
         m = self.tela(self.ida_e_volta(linhas, tarefas))
-        for x in ("#5 good one [in progress]",):
+        for x in ("#5\u00a0good one [in progress]",):
             self.assertIn(x, m)
         for x in ("weird one", "not numeric"):
             self.assertNotIn(x, m)
@@ -1825,7 +1903,7 @@ class RecapSemPassagem(Limpo):
         self.assertNotIn("Last request", m)
         self.assertNotIn("Last reply", m)
         self.assertNotIn("evil", m)
-        self.assertIn("#2 " + "s" * 59 + "\u2026", m)
+        self.assertIn("#2\u00a0" + "s" * 59 + "\u2026", m)
         self.assertNotIn("s" * 60, m)
 
     def test_17_lista_compartilhada(self):  # F
@@ -1843,7 +1921,7 @@ class RecapSemPassagem(Limpo):
         linhas, tarefas = self.basico()
         self.tarefas_em(SB / ".claude", self.B, [self.tarefa(1, "loaded")])
         out = self.ida_e_volta(linhas, tarefas, cfg={"recap_context": True})
-        self.assertIn("#1 Doing one [in progress]", self.tela(out))
+        self.assertIn("#1\u00a0Doing one [in progress]", self.tela(out))
         self.assertIn("#1 [in_progress] Doing one", self.cx(out))
         self.assertNotIn("recreate the open tasks", self.cx(out))
 
@@ -1887,7 +1965,7 @@ class RecapSemPassagem(Limpo):
     def test_23_modo_off_mostra_o_recap(self):  # F
         linhas, tarefas = self.basico()
         m = self.tela(self.ida_e_volta(linhas, tarefas, env={"SYNC_RELAY_MODE": "off"}))
-        self.assertIn("#1 Doing one", m)
+        self.assertIn("#1\u00a0Doing one", m)
 
     def test_24_dependencia(self):  # F
         out = self.ida_e_volta([self.u("fix X")], [self.tarefa(1, "first", blockedBy=["2"]), self.tarefa(2, "second")],

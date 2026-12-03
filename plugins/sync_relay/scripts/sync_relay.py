@@ -114,7 +114,7 @@ VIDA_ARQUIVO = 7 * 86400
 NOME_DO_PLUGIN = re.compile(r"[a-z0-9-]+(\.usada)?\.md")  # only in the default folder
 # underscore files: the plugin's own, cleaned in ANY folder (a configured one may hold the user's notes, never these)
 NOME_SUBLINHADO = re.compile(r"_req-[0-9]+\.txt|_detect-[^/\\]+\.flag|_stop-[A-Za-z0-9]+\.flag|_trace-[0-9a-f]{8}\.md"
-                             r"|_modo-[ps][A-Za-z0-9]+\.txt|_repo-[ps][A-Za-z0-9]+-[0-9a-f]{8}\.flag|_alias-[ps][A-Za-z0-9]+\.flag|_sub-[A-Za-z0-9_-]{1,64}\.n|_(?:clear|tela)-p[0-9]{1,10}\.json(?:\.[0-9]{1,10}\.tmp)?")
+                             r"|_modo-[ps][A-Za-z0-9]+\.txt|_repo-[ps][A-Za-z0-9]+-[0-9a-f]{8}\.flag|_alias-[ps][A-Za-z0-9]+\.flag|_sub-[A-Za-z0-9_-]{1,64}\.n|_(?:clear|tela)-p[0-9]{1,10}\.json(?:\.[0-9]{1,10}\.tmp|\.lido)?")
 ALIAS_ANTIGOS = ("MODE", "LANG", "CONFIG")  # SYNCLABS_RELAY_<X> worked before 0.2.0; out in 0.4.0
 MODOS_SESSAO = {"off": "off", "remind": "remind", "on": "enforce"}  # what the user types -> what is stored
 MAX_BLOCOS_SUB = 2  # a subagent is held at most this many times for a background task
@@ -1714,10 +1714,11 @@ def resumo_da_passagem(texto):
     if not texto.startswith(SUMMARY_START + "\n"):
         return ""
     resumo, fim, detalhe = texto[len(SUMMARY_START) + 1:].partition("\n" + SUMMARY_END)
-    resumo = resumo.strip()
     if not fim or (detalhe and not detalhe.startswith("\n")):
         return ""
-    if _u16(resumo) > MAX_HANDOFF_SUMMARY or resumo.count("\n") >= 10:
+    # the writer may add blank lines, a "## Title" and **bold** labels: they are dropped before the size check (proof 03/12/2026)
+    resumo = "\n".join(RECAP_NEGRITO.sub(r"\1", x.strip()) for x in resumo.splitlines() if x.strip() and not RECAP_TITULO.match(x))
+    if _u16(resumo) > MAX_HANDOFF_SUMMARY or resumo.count("\n") >= 9:  # 10 non-empty lines at most
         return ""
     if any(c != "\n" and category(c) in ("Cc", "Cf", "Zl", "Zp") for c in resumo):
         return ""
@@ -1734,6 +1735,7 @@ def resumo_da_passagem(texto):
 RECAP_SECOES = {"estado": ("estado atual", "current state", "estado actual"),
                 "pend": ("pendências", "pending", "pendientes"),
                 "prox": ("próximos passos", "next steps", "próximos pasos")}
+RECAP_ESTADO = re.compile(r"(?:estado|current state|state)\b")  # "## Estado", "## State": writers drop the "atual"
 RECAP_MAX = {"estado": 2}  # state lines shown; the to-do and pending lists are only counted (total)
 RECAP_ITEM = re.compile(r"^ {0,3}(?:[-*+]|[0-9]{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?(.+)$")
 RECAP_TITULO = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
@@ -1754,7 +1756,7 @@ def recap_da_passagem(texto, t):
     """Short visible recap from the three handoff sections (what the session is, to do, pending); "" when there is none.
     Never raises: the SessionStart must not break because of it."""
     try:
-        secoes, atual, cerca = {}, None, None
+        secoes, atual, cerca, primeira = {}, None, None, None
         for linha in texto.removeprefix("\ufeff").splitlines():
             c = RECAP_CERCA.match(linha)
             if cerca:  # inside a fenced code block: nothing is a title or an item
@@ -1768,11 +1770,13 @@ def recap_da_passagem(texto, t):
             m = RECAP_TITULO.match(linha)
             if m:
                 nome = m[1].strip().rstrip(":").strip().lower()
-                atual = next((k for k, v in RECAP_SECOES.items() if nome in v and k not in secoes), None)
+                atual = next((k for k, v in RECAP_SECOES.items() if (nome in v or (k == "estado" and RECAP_ESTADO.match(nome))) and k not in secoes), None)
                 if atual:
                     secoes[atual] = []
             elif atual and linha.strip():
                 secoes[atual].append(linha)
+            if not m and primeira is None and linha.strip() and not linha.lstrip().startswith("<!--"):
+                primeira = linha  # no state section: this line stands for it (the handoff recap always has its lines)
 
         def itens(chave):
             fora = []
@@ -1789,6 +1793,9 @@ def recap_da_passagem(texto, t):
 
         estado, prox, pend = itens("estado"), itens("prox"), itens("pend")
         # one logical line per section: the Remote Control app puts "<hook> says:" before EVERY line of a systemMessage
+        if not estado and primeira:
+            v = _linha_visivel(RECAP_NEGRITO.sub(r"\1", re.sub(r"^\s*(?:[-*+]|[0-9]{1,3}[.)])\s+", "", primeira.strip())))
+            estado = [v] if v else []
         linhas = [t("recap_prefix") + ": " + " ".join(estado[:RECAP_MAX["estado"]])] if estado else []
         cont = ([t("recap_count_todo", n=len(prox))] if prox else []) + (
             [t("recap_count_pending_one" if len(pend) == 1 else "recap_count_pending_many", n=len(pend))] if pend else [])
@@ -1905,14 +1912,18 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
                 pass
         abertas = sorted((x for x in tarefas if x[1] != "completed"), key=lambda x: (x[1] != "in_progress", x[0]))
         feitas = len(tarefas) - len(abertas)
-        # the tasks come from the task folder, not the transcript: a request that fell out of the window only counts as lost when it is shown (no tasks)
-        parcial = (cortado and (resposta is None or (pedido is None and not tarefas))) or parciais
+        # SCREEN: the tasks come from their folder; the request is shown only without tasks, the reply never. So the screen lost something
+        # only when the task list overflowed or, with no tasks, the request is missing.
+        # shortcut: a missing request in a cut window may only be "commands only" (nothing real before the window): it still reads as partial, improve if the transcript scan learns to tell a command-only tail from a lost request
+        parcial = parciais or (cortado and not tarefas and pedido is None)
+        # MODEL CONTEXT (recap_context only): request or reply that fell out of the window, or tasks cut, is incomplete
+        ctx_parcial = parciais or (cortado and (pedido is None or resposta is None))
 
         def linha(v):
             return _linha_visivel(" ".join(v.split()))
 
         def curto(v):  # one piece of a screen line: 60 units and an ellipsis
-            return v if _u16(v) <= 60 else _cortar(v, 59) + "…"
+            return v if _u16(v) <= 60 else _cortar(v, 59).rstrip() + "…"  # a cut that lands on a space leaves no gap before the ellipsis
 
         # what the USER sees: 2 lines (header, open tasks), because the Remote Control app prefixes every line. The warning and the last reply go to the model only.
         cab = [t("recap_previous") + (" " + t("recap_partial") if parcial else "")]
@@ -1923,7 +1934,8 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
             cab.append(t("recap_resume"))
         # a title that cannot be shown (control/ZWJ) is skipped before the 5-task cut, so it neither takes a slot nor hides in the +N
         visiveis = [(i, st, v) for i, st, sub, _ in abertas for v in [linha(sub)] if v]
-        corpo = ["#%d %s%s" % (i, curto(v), " [%s]" % t("recap_task_in_progress") if st == "in_progress" else "") for i, st, v in visiveis[:5]]
+        # U+00A0 after "#N": the line wraps by word and "#5" must not be left alone at the end of a row
+        corpo = ["#%d\u00a0%s%s" % (i, curto(v), " [%s]" % t("recap_task_in_progress") if st == "in_progress" else "") for i, st, v in visiveis[:5]]
         if len(visiveis) > 5:
             corpo.append(t("recap_more", n=len(visiveis) - 5))
         if not tarefas and pedido and linha(pedido):
@@ -1936,7 +1948,7 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
             def lim(v, n):
                 return _cortar(CTX_LIMPA.sub("", " ".join(v.split())), n)
 
-            linhas = ([t("recap_last_request") + ": " + lim(pedido, 500)] if pedido else []) + ([t("recap_last_reply") + ": " + lim(resposta, 800)] if resposta else [])
+            linhas = ([t("recap_partial")] if ctx_parcial else []) + ([t("recap_last_request") + ": " + lim(pedido, 500)] if pedido else []) + ([t("recap_last_reply") + ": " + lim(resposta, 800)] if resposta else [])
             if feitas:
                 linhas.append(t("recap_done_one" if feitas == 1 else "recap_done_many", n=feitas))
             ids = {x[0] for x in abertas}
@@ -2054,6 +2066,26 @@ def gravar_tela(chave, env, home, nt, tela):
         pass
 
 
+def gravar_lang(lang, env, home, nt):
+    """The language this hook resolved, for the mod (hooks/register.tsx), which cannot ask Windows for the system locale: `_lang.json` in the
+    state folder, rewritten only when it changes. shortcut: one file for every session (the last SessionStart wins), key it by CLAUDE_PID if two
+    sessions of different languages ever matter. Never raises."""
+    try:
+        base = base_aprendizado(env, home, nt)
+        if pasta_segura(base, True) is None:
+            return
+        novo = {"v": 1, "lang": lang}
+        try:
+            with open(os.path.join(base, "_lang.json"), encoding="ascii") as f:
+                if json.load(f) == novo:
+                    return
+        except (OSError, ValueError):
+            pass
+        salvar_estado(base, "_lang.json", novo)
+    except Exception:
+        pass
+
+
 def _lista_vazia(sid, env, home):
     """True when the task folder of the new session has no task file (a loaded list means the tasks are already there).
     A folder with more than MAX_ENTRADAS entries is not scanned further: unknown counts as not empty."""
@@ -2117,7 +2149,10 @@ def processar(d, cli, env, home, nt):
     tipo = tipo_sessao(d, cli, cfg, env, m == "force", ignorar_sub=evento == "SubagentStop")
     if tipo is False:
         return None, None
-    t = Textos(escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home)))
+    lang = escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home))
+    t = Textos(lang)
+    if cli == "claude" and evento == "SessionStart" and (cfg["adaptive"] or d.get("source") == "clear"):  # adaptive off: no state folder at startup
+        gravar_lang(lang, env, home, nt)
     if evento == "SessionEnd":
         if cli == "claude" and tipo is True and d.get("reason") == "clear":
             res = recap_no_fim(d, cfg, env, home, nt, t, chave, t0 + PRAZO_RECAP)

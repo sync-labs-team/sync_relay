@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { MSG, aprendidoPrecisaRefazer, arquivoAprendido, arquivoTela, textoDoRecap, compactacao, CONTAGEM_S, configFile, defaultHandoffDir, deveAvisar, escolherLimiar, janela1m, LIMIAR_ACIMA, limiarAprendido, nomeArquivo, parseConfig, pontoDeTroca, resolveLang, slug, TETO_ESCRITA_MS } from './hooks/register'
+import { MSG, aprendidoPrecisaRefazer, arquivoAprendido, arquivoLang, arquivoTela, textoDoRecap, compactacao, CONTAGEM_S, configFile, defaultHandoffDir, deveAvisar, escolherLimiar, janela1m, LIMIAR_ACIMA, limiarAprendido, nomeArquivo, parseConfig, pontoDeTroca, resolveLang, slug, TETO_ESCRITA_MS } from './hooks/register'
 
 // Existing assertions use the pt-BR wording: pin the language (the test host locale is not stable).
 const pt = (on: any) => on('env.get', (_: any, e: any) => ({ value: e.name === 'SYNC_RELAY_LANG' ? 'pt-BR' : undefined }))
@@ -1636,6 +1636,21 @@ test('language: the same cases as the core script (tests/vectors/paths.json)', (
   expect(resolveLang('PT_br', 'en', 'en-US')).toBe('pt-BR')
 })
 
+test('language: the one the core resolved (_lang.json) comes before the runtime locale and after Claude Code language', () => {
+  expect(resolveLang(undefined, undefined, 'en-US', undefined, 'pt-BR')).toBe('pt-BR') // proof 03/12: the Intl locale said en, the system pt-BR
+  expect(resolveLang(undefined, undefined, 'en-US', 'spanish', 'pt-BR')).toBe('es')
+  expect(resolveLang('en', undefined, 'en-US', undefined, 'pt-BR')).toBe('en')
+  expect(resolveLang(undefined, undefined, 'pt-BR', undefined, 'xx')).toBe('pt-BR') // unknown code in the file: next step
+  expect(arquivoLang(true, { LOCALAPPDATA: 'C:\\L' }, null)).toBe('C:\\L\\sync_relay\\_lang.json')
+})
+
+test('idioma: sem env nem config, a faixa usa o idioma que o nucleo gravou em _lang.json (nao o locale do runtime)', async ($, on) => {
+  const c = await auto($, on, { ligado: true, penv: { SYNC_RELAY_LANG: undefined }, langArq: '{"v":1,"lang":"pt-BR"}' })
+  await base($, c)
+  await turno($)
+  expect(await contando($)).toBe(true) // "Troca automática em N s": pt-BR
+})
+
 test('language: env, then config, then the locale (pt* is pt-BR, anything else en)', () => {
   expect(resolveLang('en', 'pt-BR', 'pt-BR')).toBe('en')
   expect(resolveLang(undefined, 'pt-BR', 'en-US')).toBe('pt-BR')
@@ -1865,13 +1880,17 @@ toastMs: (number | undefined)[]
   forcados: Map<string, unknown> // $.state.get devolve este valor ate o mod escrever a chave (sessao que ja tinha estado)
   tela: { v: string | null } // _tela-p<PID>.json, a copia do recap que o nucleo grava no SessionStart(clear) (null: ainda nao existe)
   removidos: string[] // caminhos de fs.remove
+  langArq: { v: string | null } // _lang.json: o idioma que o nucleo resolveu (null: nao existe)
+  lido: { v: string | null } // a copia reivindicada por fs.rename (_tela-p<PID>.json.lido): o que o mod leu
+  aoLer: { v: (() => void) | null } // roda uma vez quando o mod le a copia (o nucleo grava a nova nesse instante)
+  tamanho: { v: number } // fs.stat().size da copia
 }
 
 /** Sessao de teste: relogio e store falsos; prompt e /clear so sao anotados, nada sai da maquina. */
 async function auto(
   $: any,
   on: any,
-  o: { interativo?: boolean; penv?: Record<string, string>; ligado?: boolean; apresentado?: boolean; piso?: number; abaixo?: (on: any) => void } = {},
+  o: { interativo?: boolean; langArq?: string; penv?: Record<string, string | undefined>; ligado?: boolean; apresentado?: boolean; piso?: number; abaixo?: (on: any) => void } = {},
 ): Promise<Ctx> {
   const relogio = mock.clock(on, { now: 5_000 })
   o.abaixo?.(on)
@@ -1896,6 +1915,10 @@ async function auto(
     storeFalha,
     forcados: new Map(),
     tela: { v: null },
+    lido: { v: null },
+    langArq: { v: o.langArq ?? null },
+    aoLer: { v: null },
+    tamanho: { v: 1 },
     removidos: [],
     mem,
     relogio,
@@ -1972,9 +1995,18 @@ toastMs: [],
       if (!c.escritas.has(caminho)) throw new Error('nao existe')
       return { value: c.escritas.get(caminho) }
     }
+    if (caminho.endsWith('/_lang.json')) {
+      if (c.langArq.v === null) throw new Error('nao existe')
+      return { value: c.langArq.v }
+    }
     if (caminho.includes('_tela-')) {
-      if (c.tela.v === null) throw new Error('nao existe')
-      return { value: c.tela.v }
+      const lido = caminho.endsWith('.lido')
+      const v = lido ? c.lido.v : c.tela.v
+      if (v === null) throw new Error('nao existe')
+      const f = c.aoLer.v
+      c.aoLer.v = null
+      f?.() // o nucleo grava a copia nova DEPOIS da leitura
+      return { value: v }
     }
     if (caminho.endsWith('/learned.json')) {
       if (c.aprendido.v === null) throw new Error('nao existe')
@@ -1986,10 +2018,21 @@ toastMs: [],
     if (c.idFalha.v) throw new Error('id indisponivel')
     return { value: c.sid.v }
   })
-  on('fs.stat', () => ({ value: { mtimeMs: (globalThis as any).MT ?? 1e12, size: 1 } }))
-  on('fs.remove', (_: any, e: any) => {
-    c.removidos.push(caminhoWindowsNoMock(String(e.path)))
+  on('fs.stat', (_: any, e: any) => ({
+    value: { mtimeMs: (globalThis as any).MT ?? 1e12, size: String(e.path).includes('_tela-') ? c.tamanho.v : 1 },
+  }))
+  on('fs.rename', (_: any, e: any) => {
+    // atomico: a copia sai do nome original; o que o nucleo gravar depois vai para o nome original, intacto
+    if (!String(e.from).includes('_tela-') || c.tela.v === null) throw new Error('nao existe')
+    c.lido.v = c.tela.v
     c.tela.v = null
+    return { value: undefined }
+  })
+  on('fs.remove', (_: any, e: any) => {
+    const caminho = caminhoWindowsNoMock(String(e.path))
+    c.removidos.push(caminho)
+    if (caminho.endsWith('.lido')) c.lido.v = null
+    else c.tela.v = null
     return { value: undefined }
   })
   on('command.register', () => ({ value: undefined }))
@@ -4543,7 +4586,7 @@ test('recap do /clear: a faixa mostra a copia do nucleo (nao no celular), apaga 
   c.tela.v = copia(c)
   await c.relogio.advance(1_000)
   for (const linha of RECAP.split('\n')) expect(await olhar($, { type: 'Text', text: linha })).toBeDefined()
-  expect(c.removidos.filter(p => p.endsWith('/sync_relay/_tela-p100.json'))).toHaveLength(1)
+  expect(c.removidos.filter(p => p.endsWith('/sync_relay/_tela-p100.json.lido'))).toHaveLength(1)
   const cel = await $.ui.mount({ ...FAIXA, surface: 'mobile' })
   expect(await cel.find({ type: 'Text', text: /Sessão anterior/ })).toBeUndefined() // o celular ja recebe o systemMessage
   await cel.unmount()
@@ -4564,6 +4607,51 @@ test('recap do /clear: copia de antes deste /clear nao aparece; mensagem antes d
   c.tela.v = copia(c)
   await c.relogio.advance(2_000)
   expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeUndefined()
+})
+
+test('recap do /clear: copia velha apagada e a busca continua; a nova que chega depois aparece', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  c.tela.v = copia(c, 'VELHO', -60_000)
+  await clearReal($, c)
+  await c.relogio.advance(1_000)
+  expect(c.removidos.some(p => p.endsWith('.lido'))).toBe(true)
+  expect(await olhar($, { type: 'Text', text: /VELHO/ })).toBeUndefined()
+  c.tela.v = copia(c)
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeDefined()
+})
+
+test('recap do /clear: o nucleo grava a copia nova entre a leitura e a remocao da velha; a nova sobrevive e aparece', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  c.tela.v = copia(c, 'VELHO', -60_000)
+  c.aoLer.v = () => {
+    c.tela.v = copia(c)
+  }
+  await clearReal($, c)
+  await c.relogio.advance(300) // 1a busca: reivindica e le a velha; a nova entra durante a leitura
+  expect(c.tela.v).not.toBeNull() // a remocao da velha nao levou a nova
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeDefined()
+})
+
+test('recap do /clear: mensagem enviada durante o recarregar (antes do id novo) cancela o recap', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  await $.session.end({ reason: 'clear' } as never) // o id ainda e o antigo: o recarregar espera
+  await pessoa($, 'oi')
+  c.sid.v = 'cccc3333-0000-0000-0000-000000000000'
+  c.tela.v = copia(c)
+  await c.relogio.advance(2_000)
+  expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeUndefined()
+})
+
+test('recap do /clear: copia acima de 64 KiB e ignorada e apagada sem ser lida', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  c.tela.v = copia(c)
+  c.tamanho.v = 70_000
+  await clearReal($, c)
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeUndefined()
+  expect(c.removidos.some(p => p.endsWith('.lido'))).toBe(true)
 })
 
 test('textoDoRecap e arquivoTela: versao, texto e caracteres de controle; o arquivo fica ao lado do learned.json', () => {

@@ -241,6 +241,11 @@ export function textoDoRecap(bruto: string, desde: number): string | null {
   }
 }
 
+/** The language the core resolved at the last SessionStart (gravar_lang in the core): beside learned.json, `_lang.json`. */
+export function arquivoLang(windows: boolean, env: Env, home: string | null): string | null {
+  return arquivoAprendido(windows, env, home)?.replace(/learned\.json$/, '_lang.json') ?? null
+}
+
 export type Aprendido = { d: number; n: number; fonte?: string; xpost?: number; nx?: number; xr?: number }
 export type OrigemD = { origem: 'env' | 'config' | 'learned' | 'default'; adaptive: boolean; aprendido: Aprendido | null }
 const D_MAX = 10_000_000 // integrity of learned.json only: the learned point has no range of its own
@@ -310,8 +315,9 @@ function langLivre(v: unknown): Lang | undefined {
  * Language: SYNC_RELAY_LANG if it names one we know, then config `lang`, then Claude Code's `language` (raw string from
  * settings.json, see lerIdiomaClaude), then the system locale; anything unknown falls to the next step, the last is en.
  */
-export function resolveLang(envLang: string | undefined, cfgLang: string | undefined, locale: string, claude?: string): Lang {
-  return langConhecido(envLang) ?? langConhecido(cfgLang) ?? langLivre(claude) ?? langLivre(locale) ?? 'en'
+export function resolveLang(envLang: string | undefined, cfgLang: string | undefined, locale: string, claude?: string, core?: string): Lang {
+  // `core`: what the core hook resolved (it reads the system locale; the runtime's Intl locale said "en" on a pt-BR Windows, proof 03/12/2026)
+  return langConhecido(envLang) ?? langConhecido(cfgLang) ?? langLivre(claude) ?? langConhecido(core) ?? langLivre(locale) ?? 'en'
 }
 
 type Config = { lang?: string; threshold?: number; dir?: string; mode?: string; button?: boolean; auto?: boolean; adaptive?: boolean }
@@ -418,6 +424,18 @@ async function ambiente($: Engine): Promise<Ambiente> {
     }
   }
   return { windows, env, home, config }
+}
+
+/** The language code in the core's `_lang.json`, or undefined (no file, not JSON). */
+async function lerIdiomaDoNucleo($: Engine, amb: Ambiente | null): Promise<string | undefined> {
+  const arq = amb ? arquivoLang(amb.windows, amb.env, amb.home === null ? null : amb.windows ? amb.home.replaceAll('/', '\\') : amb.home) : null
+  if (arq === null) return undefined
+  try {
+    const v = (JSON.parse(String(await $.fs.read(arq))) as { lang?: unknown } | null)?.lang
+    return typeof v === 'string' ? v : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -1419,7 +1437,7 @@ async function iniciar($: Engine, via: Via, ehInterativo = interativoModulo): Pr
   await update($, apresentado, () => visto)
   const botaoGuardado = (await doStore('botao')) ?? amb?.config.button ?? true
   await update($, botaoFixo, () => botaoGuardado)
-  lang = resolveLang(amb?.env.SYNC_RELAY_LANG, amb?.config.lang, Intl.DateTimeFormat().resolvedOptions().locale, await lerIdiomaClaude($, amb ?? null))
+  lang = resolveLang(amb?.env.SYNC_RELAY_LANG, amb?.config.lang, Intl.DateTimeFormat().resolvedOptions().locale, await lerIdiomaClaude($, amb ?? null), await lerIdiomaDoNucleo($, amb))
   const limite = await atualizarLimiar($, amb)
   await update($, carregado, () => true)
   carregouEmFalha = falha !== null
@@ -1445,7 +1463,13 @@ let recapGeracao = 0
 const RECAP_PASSO_MS = 200
 const RECAP_TENTATIVAS = 50 // ~10 s: o SessionStart(clear) do nucleo pode terminar depois do timer do id novo
 
-/** Le a copia do recap que o nucleo grava no SessionStart(clear), mostra na faixa e apaga o arquivo. Nunca lanca. */
+const RECAP_MAX_BYTES = 65_536 // a copia do nucleo tem ~4 mil caracteres; acima disso nao e dele
+
+/**
+ * Reivindica a copia do recap que o nucleo grava no SessionStart(clear) (fs.rename atomico para `.lido`: so o que o mod
+ * leu e apagado; a copia que o nucleo gravar depois fica no nome original), mostra na faixa e apaga o `.lido`.
+ * Copia velha, invalida ou grande demais: apaga e continua a busca ate o prazo. Nunca lanca.
+ */
 function buscarRecap($: Engine, desde: number, gen: number, tentativa = 0): void {
   $.clock.after(RECAP_PASSO_MS, async () => {
     if (gen !== recapGeracao) return
@@ -1454,16 +1478,25 @@ function buscarRecap($: Engine, desde: number, gen: number, tentativa = 0): void
       const home = amb.home === null ? null : amb.windows ? amb.home.replaceAll('/', '\\') : amb.home
       const arq = chave?.startsWith('p') ? arquivoTela(amb.windows, amb.env, home, chave) : null
       if (arq === null) return
-      let bruto: string
-      try {
-        bruto = String(await $.fs.read(arq))
-      } catch {
-        if (tentativa < RECAP_TENTATIVAS) buscarRecap($, desde, gen, tentativa + 1) // ainda nao gravado (ou sem recap)
-        return
+      const lido = `${arq}.lido`
+      const continuar = () => {
+        if (tentativa < RECAP_TENTATIVAS) buscarRecap($, desde, gen, tentativa + 1)
       }
-      await $.fs.remove(arq).catch(() => undefined)
-      const tela = textoDoRecap(bruto, desde)
-      if (tela === null || gen !== recapGeracao) return
+      try {
+        await $.fs.rename(arq, lido)
+      } catch {
+        return continuar() // ainda nao gravado (ou sem recap)
+      }
+      const tela = await (async () => {
+        try {
+          return (await $.fs.stat(lido)).size > RECAP_MAX_BYTES ? null : textoDoRecap(String(await $.fs.read(lido)), desde)
+        } catch {
+          return null
+        }
+      })()
+      await $.fs.remove(lido).catch(() => undefined)
+      if (tela === null) return continuar() // velha ou invalida: a nova ainda pode chegar
+      if (gen !== recapGeracao) return
       await update($, recapTela, () => tela)
       rastro($, `recap na faixa (${tela.split('\n').length} linhas)`)
     } catch {
@@ -1476,13 +1509,13 @@ function buscarRecap($: Engine, desde: number, gen: number, tentativa = 0): void
  * Depois do /clear (motor 2.1.329, provado 20/11/2026): o session.end inteiro roda com o id antigo e o que ele grava no $.state
  * fica na sessao antiga; nao ha session.start. Um timer ja roda com o id novo (~80 ms): espera o id mudar (ate ~2 s) e carrega.
  */
-function recarregar($: Engine, antigo: string, tentativa = 0): void {
+function recarregar($: Engine, antigo: string, gen: number, tentativa = 0): void {
   $.clock.after(20, async () => {
     try {
       const id = await $.session.id().catch(() => antigo)
-      if (id === antigo && tentativa < 100) return recarregar($, antigo, tentativa + 1)
+      if (id === antigo && tentativa < 100) return recarregar($, antigo, gen, tentativa + 1)
       await carregar($, 'clear-timer')
-      buscarRecap($, limpouEm, recapGeracao)
+      buscarRecap($, limpouEm, gen) // a geracao do session.end: mensagem durante o recarregar a invalida
       if (toastAbertaPendente) {
         toastAbertaPendente = false
         $.ui.toast(tx('opened'), { timeoutMs: TOAST_ABERTA_MS }) // the 4 s default vanished before it could be read (proof 22/11/2026)
@@ -1625,7 +1658,7 @@ export const register: Register = on => {
       // gancho SessionStart do nucleo na sessao nova (ele renomeia o arquivo; por isso a conferencia vem antes do next).
       const [{ arq, id: antes }, agora, f, eraInterativa] = await Promise.all([contexto($), $.clock.now(), read($, fase), read($, interativo)])
       limpouEm = agora
-      recapGeracao += 1
+      const genClear = ++recapGeracao // levada ate buscarRecap
       // O estado da sessao nova nasce vazio: o modulo leva o interativo desta (um hot reload o deixara em false).
       interativoModulo ||= eraInterativa
       const veioDaPassagem =
@@ -1646,7 +1679,7 @@ export const register: Register = on => {
       await update($, tokens, () => null)
       await update($, piso, () => null)
       await update($, adiado, () => null)
-      recarregar($, antes)
+      recarregar($, antes, genClear)
       toastAbertaPendente = veioDaPassagem
       return r
     }
