@@ -37,7 +37,7 @@ Claude Code acepta `sync_relay` desde un catálogo local. La advertencia del nom
 - El plugin aprende el punto de cambio del historial local y lo limita antes de la compactación automática cuando conoce su umbral. El cálculo de costes y sus supuestos están en [docs/how-it-works.md](docs/how-it-works.md).
 - El hook cuesta unos 196 ms por llamada en Windows con el atajo `python3` de la Microsoft Store, y unos 26 ms de intérprete con el Python de python.org.
 - El plugin no hace llamadas de red. Los relevos quedan en tu perfil de usuario y tienen hasta 9.000 caracteres. El plugin borra sus propios relevos de la carpeta predeterminada después de siete días.
-- `/clear` sin relevo (Claude Code): la pantalla muestra la última petición, la última respuesta y las tareas abiertas de la sesión que terminó (hasta 10 líneas). `"recap": false` lo apaga; `"recap_context": true` también lo pone, marcado como historial, en el contexto de la sesión nueva, lo que lo envía al proveedor del modelo. Codex no tiene este recap.
+- `/clear` sin relevo (Claude Code): la pantalla muestra como máximo 5 líneas: conteos y hasta 3 tareas abiertas de la sesión que terminó. `"recap": false` lo apaga; `"recap_context": true` también lo pone, marcado como historial, en el contexto de la sesión nueva, lo que lo envía al proveedor del modelo. Codex no tiene este recap.
 
 ## Inicio rápido
 
@@ -87,7 +87,7 @@ Un archivo JSON para las dos CLI: `%APPDATA%\sync_relay\config.json` en Windows,
 | `button` | `true` | Mostrar el botón fijo (Claude Code). |
 | `auto` | `false` | Empezar con el cambio automático activado (Claude Code). |
 | `lang` | `auto` | `auto`, `en`, `pt-BR` o `es`. Con `auto` el idioma sigue la clave `language` de Claude Code y después el sistema. Orden y detalles: [docs/configuration.md](docs/configuration.md). |
-| `recap` | `true` | `/clear` sin relevo (Claude Code) muestra la última petición, la última respuesta y las tareas de la sesión que terminó. `false` no lee ni guarda nada. |
+| `recap` | `true` | `/clear` sin relevo (Claude Code) muestra conteos y las tareas abiertas de la sesión que terminó. `false` no lee ni guarda nada. |
 | `recap_context` | `false` | También pone ese recap, marcado como historial, en el contexto de la sesión nueva (va al proveedor del modelo). |
 | `handoff_dir` | por usuario | Dónde se guardan los archivos de relevo. |
 | `routing` | ver docs | Agente, modelo y esfuerzo por capa y por CLI. |

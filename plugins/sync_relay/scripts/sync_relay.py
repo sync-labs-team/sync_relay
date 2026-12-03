@@ -1909,22 +1909,24 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
         def linha(v):
             return _linha_visivel(" ".join(v.split()))
 
-        corpo = []
-        for rotulo, v in (("recap_last_request", pedido), ("recap_last_reply", resposta)):
-            v = linha(v) if v else None
-            if v:
-                corpo.append(t(rotulo) + ": " + v)
+        def curto(v):  # one screen line: 80 units and an ellipsis
+            return v if _u16(v) <= 80 else _cortar(v, 79) + "…"
+
+        # what the USER sees: at most 5 lines (header, 3 open tasks, hint). The warning and the last reply go to the model only.
+        cab = t("recap_previous") + (" " + t("recap_partial") if parcial else "")
         if tarefas:
-            corpo.append(t("recap_tasks") + ":")
-            for _, status, subject, _ in abertas[:5]:
-                v = linha(subject)
-                if v:
-                    corpo.append("- [%s] %s" % (t("recap_task_" + status), v))
-            if feitas:
-                corpo.append(t("recap_done", n=feitas))
-        if not corpo:
+            cab += " \u00b7 " + ", ".join(([t("recap_done", n=feitas)] if feitas else []) + ([t("recap_open", n=len(abertas))] if abertas else []))
+        corpo = []
+        for i, status, subject, _ in abertas[:3]:
+            v = linha(subject)
+            if v:
+                corpo.append("  \u25b8 #%d %s%s" % (i, curto(v), " [%s]" % t("recap_task_in_progress") if status == "in_progress" else ""))
+        if not tarefas and pedido and linha(pedido):
+            corpo.append("  \u25b8 %s: %s" % (t("recap_last_request"), curto(linha(pedido))))
+        if not corpo and not resposta and not tarefas:
             return "vazio"
-        tela = "\n".join([t("recap_previous") + (" " + t("recap_partial") if parcial else "")] + corpo)
+        dica = " \u00b7 ".join(([t("recap_more", n=len(abertas) - 3)] if len(abertas) > 3 else []) + ([t("recap_continue")] if cfg["recap_context"] else []))
+        tela = "\n".join([cab] + corpo + (["  " + dica] if dica else []))
         dados, recriar = "", False
         if cfg["recap_context"]:  # only the data: the "untrusted history" mark is added at the SessionStart that shows it
             def lim(v, n):

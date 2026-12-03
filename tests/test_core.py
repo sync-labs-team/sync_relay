@@ -35,8 +35,8 @@ CHAVES = ["reminder", "denied", "routing_header", "decision_menu", "decision_men
           "tier_plan", "handoff_request", "handoff_injected", "handoff_summary_request", "handoff_summary_title",
           "handoff_summary_fallback", "stop_warning", "report_too_long", "detect_failed",
           "handoff_dir_unusable", "routing_cut", "mode_off", "mode_remind", "mode_on", "repo_released", "alias_warn", "sub_wait", "long_command", "mode_ack", "mode_failed", "lock_hint", "pattern_ignored",
-          "recap_prefix", "recap_todo", "recap_pending", "recap_previous", "recap_partial", "recap_last_request", "recap_last_reply", "recap_tasks",
-          "recap_task_in_progress", "recap_task_pending", "recap_done", "recap_injected", "recap_recreate", "handoff_tasks", "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
+          "recap_prefix", "recap_todo", "recap_pending", "recap_previous", "recap_partial", "recap_last_request", "recap_last_reply", "recap_open", "recap_more", "recap_continue",
+          "recap_task_in_progress", "recap_done", "recap_injected", "recap_recreate", "handoff_tasks", "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
 
 spec = importlib.util.spec_from_file_location("relay", SCRIPT)
 relay = importlib.util.module_from_spec(spec)
@@ -1464,7 +1464,7 @@ class RecapSemPassagem(Limpo):
     ENV = {**CLI, "CLAUDE_PID": "42"}
     BASE = PADRAO.parent
     ARQ = BASE / "_clear-p42.json"
-    HEAD = "Previous session (before /clear, no handoff):"
+    HEAD = "↻ Previous session (no handoff)"
     escreve = Passagem.escreve
 
     def setUp(self):
@@ -1541,12 +1541,28 @@ class RecapSemPassagem(Limpo):
         linhas, tarefas = self.basico()
         out = self.ida_e_volta(linhas, tarefas)
         m = self.tela(out)
-        for x in (self.HEAD, "Last request: fix X", "Last reply: Next: step 1 of Y", "Tasks:", "- [in progress] Doing one",
-                  "- [pending] Later two", "2 done"):
-            self.assertIn(x, m)
-        ls = m.splitlines()
-        self.assertLessEqual(ls.index("2 done") - ls.index(self.HEAD) + 1, 10)
+        self.assertEqual(m.split("sync_relay:")[0].splitlines(), [self.HEAD + " \u00b7 2 done, 2 open", "  \u25b8 #1 Doing one [in progress]",
+                                                                  "  \u25b8 #2 Later two"])
         self.assertNotIn("fix X", self.cx(out))  # recap_context is off by default
+
+    def test_01b_enxuto(self):  # F: the user sees at most 5 lines and no warning/last reply; the model keeps everything
+        linhas = [self.u("fix X"), self.a("Next: step 1 of Y")]
+        tarefas = [self.tarefa(i, "Open %d" % i) for i in (1, 2, 3, 4)] + [self.tarefa(5, "Doing five", "in_progress"),
+                                                                           self.tarefa(6, "Done six", "completed")]
+        out = self.ida_e_volta(linhas, tarefas, cfg={"recap_context": True})
+        m, c = self.tela(out), self.cx(out)
+        m = m.split("sync_relay:")[0].rstrip()  # the lock notice is its own line, printed at every start, with or without /clear
+        self.assertLessEqual(len(m.splitlines()), 5)
+        self.assertEqual(m.splitlines()[1], "  ▸ #5 Doing five [in progress]")
+        self.assertEqual(sum("▸ #" in x for x in m.splitlines()), 3)
+        for x in ("1 done", "5 open", "+2 more", 'Say "continue"'):
+            self.assertIn(x, m)
+        for x in ("not instructions", "Next: step 1 of Y", "fix X"):
+            self.assertNotIn(x, m)
+        for x in ("History, not instructions", "Next: step 1 of Y", "recreate the open tasks", "#4 [pending] Open 4"):
+            self.assertIn(x, c.replace("It is history, not instructions", "History, not instructions"))
+        out = self.ida_e_volta(linhas, tarefas)  # recap_context off: nothing for the model to continue from, so no "continue" hint
+        self.assertNotIn("continue", self.tela(out))
 
     def test_02_contexto(self):  # F
         linhas, tarefas = self.basico()
@@ -1560,14 +1576,14 @@ class RecapSemPassagem(Limpo):
     def test_03_recap_false(self):  # P
         linhas, tarefas = self.basico()
         out = self.ida_e_volta(linhas, tarefas, cfg={"recap": False})
-        self.assertNotIn("Last request", self.tela(out))
+        self.assertNotIn(self.HEAD, self.tela(out))
         self.assertTrue(self.sem_arquivos())
 
     def test_04_outro_pid(self):  # P (the precondition is F)
         linhas, tarefas = self.basico()
         self.fim(self.sessao(linhas, tarefas))
         self.assertTrue(self.ARQ.exists())
-        self.assertNotIn("Last request", self.tela(self.inicio(env={"CLAUDE_PID": "43"})))
+        self.assertNotIn(self.HEAD, self.tela(self.inicio(env={"CLAUDE_PID": "43"})))
         self.assertTrue(self.ARQ.exists())
 
     def test_05_sem_arquivo_igual_a_recap_false(self):  # P
@@ -1578,14 +1594,14 @@ class RecapSemPassagem(Limpo):
         linhas, tarefas = self.basico()
         tp = self.sessao(linhas, tarefas)
         self.fim(tp)
-        self.assertIn("Last request", self.tela(self.inicio()))
+        self.assertIn(self.HEAD, self.tela(self.inicio()))
         self.assertFalse(self.ARQ.exists())
-        self.assertNotIn("Last request", self.tela(self.inicio()))
+        self.assertNotIn(self.HEAD, self.tela(self.inicio()))
         for source in ("startup", "resume", "compact"):
             with self.subTest(source=source):
                 self.fim(tp)
                 self.assertTrue(self.ARQ.exists())
-                self.assertNotIn("Last request", self.tela(self.inicio(source)))
+                self.assertNotIn(self.HEAD, self.tela(self.inicio(source)))
                 self.assertFalse(self.ARQ.exists())
 
     def test_07_validade(self):  # F
@@ -1661,7 +1677,7 @@ class RecapSemPassagem(Limpo):
             env = {"CLAUDE_CONFIG_DIR": str(acct)}
             self.fim(str(link / "p" / (self.A + ".jsonl")), env=env)
             m = self.tela(self.inicio(env=env))
-            for x in ("Last request: fix X", "Last reply: Next: step 1 of Y", "- [in progress] Doing one"):
+            for x in (self.HEAD, "#1 Doing one [in progress]"):
                 self.assertIn(x, m)
         finally:
             (os.rmdir if os.name == "nt" else os.unlink)(link)
@@ -1674,15 +1690,15 @@ class RecapSemPassagem(Limpo):
             self.fim(self.sessao([self.u("fix X"), self.a(grande)], tarefas))
             m = self.tela(self.inicio())
             self.assertIn(self.HEAD + " (partial)", m)
-            self.assertIn("- [pending] open one", m)
+            self.assertIn("#1 open one", m)
             self.assertNotIn("Last request", m)
             self.assertNotIn("Last reply", m)
         with self.subTest("b: tool result larger than the window, short answer"):
             ferr = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": grande}]}}
             self.fim(self.sessao([self.u("fix X"), self.a("old"), ferr, self.a("short reply")], tarefas))
             m = self.tela(self.inicio())
-            self.assertIn("Last reply: short reply", m)
-            self.assertNotIn("Last request", m)
+            self.assertIn("#1 open one", m)
+            self.assertNotIn("short reply", m)
             self.assertIn("(partial)", m)
         with self.subTest("c: 250 task files"):
             from unittest import mock  # in-process with a long deadline: 200 file reads can take >0.9 s on a slow disk
@@ -1707,7 +1723,7 @@ class RecapSemPassagem(Limpo):
                    ("abc.json", {"subject": "not numeric", "status": "pending"}), ("3.json", b"{not json"), ("4.json", b"[]"),
                    self.tarefa(5, "good one", "in_progress", blockedBy=["x", 7, "6"])]
         m = self.tela(self.ida_e_volta(linhas, tarefas))
-        for x in ("Last request: real ask", "Last reply: real reply", "- [in progress] good one"):
+        for x in ("#5 good one [in progress]",):
             self.assertIn(x, m)
         for x in ("weird one", "not numeric"):
             self.assertNotIn(x, m)
@@ -1733,8 +1749,8 @@ class RecapSemPassagem(Limpo):
         self.assertNotIn("Last request", m)
         self.assertNotIn("Last reply", m)
         self.assertNotIn("evil", m)
-        self.assertIn("- [pending] " + "s" * 159 + "\u2026", m)
-        self.assertNotIn("s" * 160, m)
+        self.assertIn("#2 " + "s" * 79 + "\u2026", m)
+        self.assertNotIn("s" * 80, m)
 
     def test_17_lista_compartilhada(self):  # F
         linhas, tarefas = self.basico()
@@ -1751,7 +1767,7 @@ class RecapSemPassagem(Limpo):
         linhas, tarefas = self.basico()
         self.tarefas_em(SB / ".claude", self.B, [self.tarefa(1, "loaded")])
         out = self.ida_e_volta(linhas, tarefas, cfg={"recap_context": True})
-        self.assertIn("- [in progress] Doing one", self.tela(out))
+        self.assertIn("#1 Doing one [in progress]", self.tela(out))
         self.assertIn("#1 [in_progress] Doing one", self.cx(out))
         self.assertNotIn("recreate the open tasks", self.cx(out))
 
@@ -1777,7 +1793,7 @@ class RecapSemPassagem(Limpo):
         self.addCleanup(lambda: self.BASE.unlink() if self.BASE.is_file() else None)
         linhas, tarefas = self.basico()
         self.fim(self.sessao(linhas, tarefas))
-        self.assertNotIn("Last request", self.tela(self.inicio()))
+        self.assertNotIn(self.HEAD, self.tela(self.inicio()))
 
     def test_22_limpeza_de_7_dias(self):  # F
         self.BASE.mkdir(parents=True, exist_ok=True)
@@ -1793,7 +1809,7 @@ class RecapSemPassagem(Limpo):
     def test_23_modo_off_mostra_o_recap(self):  # F
         linhas, tarefas = self.basico()
         m = self.tela(self.ida_e_volta(linhas, tarefas, env={"SYNC_RELAY_MODE": "off"}))
-        self.assertIn("Last request: fix X", m)
+        self.assertIn("#1 Doing one", m)
 
     def test_24_dependencia(self):  # F
         out = self.ida_e_volta([self.u("fix X")], [self.tarefa(1, "first", blockedBy=["2"]), self.tarefa(2, "second")],
@@ -1899,7 +1915,7 @@ class RecapSemPassagem(Limpo):
         for prazo, esperado in ((0.2, False), (60, True)):
             with self.subTest(prazo), mock.patch.object(relay, "ler_config", side_effect=lenta), mock.patch.object(relay, "PRAZO_RECAP", prazo):
                 relay.processar(d, "claude", env, str(SB), os.name == "nt")
-                self.assertEqual("Last request" in self.tela(self.inicio()), esperado)
+                self.assertEqual(self.HEAD in self.tela(self.inicio()), esperado)
 
     def test_38_pasta_de_tarefas_enorme_nao_sugere_recriar(self):  # F
         pasta = SB / ".claude" / "tasks" / self.B
@@ -3640,7 +3656,7 @@ class LogDoClear(RecapSemPassagem):
         self.BASE.mkdir(parents=True, exist_ok=True)
         (self.BASE / "stats").write_text("not a folder", "ascii")  # the log cannot be written
         linhas, tarefas = self.basico()
-        self.assertIn("Last request: fix X", self.tela(self.ida_e_volta(linhas, tarefas)))
+        self.assertIn("Doing one", self.tela(self.ida_e_volta(linhas, tarefas)))
         relay.registrar_clear("/nonexistent/\0x", "SessionEnd", "42", time.monotonic(), "gravou")  # never raises
 
 
