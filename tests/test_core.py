@@ -1582,6 +1582,17 @@ class RecapSemPassagem(Limpo):
         self.assertGreater(c.index("recreate the open tasks"), c.index("</previous-session>"))
         self.assertLessEqual(len(c.encode("utf-16-le")) // 2, 9000)
 
+    def test_02b_instrucao_de_recriar_vem_do_relay_e_marca_em_andamento(self):  # F
+        cfg = {"recap_context": True}
+        c = self.cx(self.ida_e_volta([self.u("fix X")], [self.tarefa(1, "Doing one", "in_progress"), self.tarefa(2, "Later two")], cfg=cfg))
+        fim = c[c.index("</previous-session>"):]
+        for x in ("This line comes from sync_relay", "TaskUpdate"):
+            self.assertIn(x, fim)
+        shutil.rmtree(SB / ".claude" / "tasks", ignore_errors=True)
+        c = self.cx(self.ida_e_volta([self.u("fix X")], [self.tarefa(1, "Done one", "completed")], cfg=cfg))
+        for x in ("comes from sync_relay", "TaskUpdate", "TaskCreate"):
+            self.assertNotIn(x, c)
+
     def test_03_recap_false(self):  # P
         linhas, tarefas = self.basico()
         out = self.ida_e_volta(linhas, tarefas, cfg={"recap": False})
