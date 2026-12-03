@@ -2036,7 +2036,7 @@ toastMs: [],
     if (v === undefined) throw new Error('nao existe')
     return { value: { mtimeMs: JSON.parse(v).ts * 1000, size: c.tamanho.v } } // o carimbo gravado faz de data do arquivo
   })
-  on('fs.list', () => ({ value: [...disco.keys()].map(name => ({ name, kind: 'file', size: 0, mtimeMs: 0 })) }))
+  on('fs.list', () => ({ value: [...disco.keys()].map(name => ({ name, kind: 'file', size: 0, mtimeMs: 0, isLink: false })) }))
   on('fs.rename', async (_: any, e: any) => {
     // atomico: a copia sai do nome original; o que o nucleo gravar depois vai para o nome original, intacto
     const f = c.aoRenomear.v
