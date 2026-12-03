@@ -1718,7 +1718,7 @@ def resumo_da_passagem(texto):
         return ""
     # the writer may add blank lines, a "## Title" and **bold** labels: they are dropped before the size check (proof 03/12/2026)
     resumo = "\n".join(RECAP_NEGRITO.sub(r"\1", x.strip()) for x in resumo.splitlines() if x.strip() and not RECAP_TITULO.match(x))
-    if _u16(resumo) > MAX_HANDOFF_SUMMARY or resumo.count("\n") >= 9:  # 10 non-empty lines at most
+    if _u16(resumo) > MAX_HANDOFF_SUMMARY or resumo.count("\n") >= 10:  # 10 non-empty lines at most
         return ""
     if any(c != "\n" and category(c) in ("Cc", "Cf", "Zl", "Zp") for c in resumo):
         return ""
@@ -2151,7 +2151,7 @@ def processar(d, cli, env, home, nt):
         return None, None
     lang = escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home))
     t = Textos(lang)
-    if cli == "claude" and evento == "SessionStart" and (cfg["adaptive"] or d.get("source") == "clear"):  # adaptive off: no state folder at startup
+    if cli == "claude" and evento == "SessionStart":
         gravar_lang(lang, env, home, nt)
     if evento == "SessionEnd":
         if cli == "claude" and tipo is True and d.get("reason") == "clear":
@@ -2227,7 +2227,7 @@ def processar(d, cli, env, home, nt):
                 recap = recap_da_passagem(texto, t)
                 if resumo and recap.startswith(t("recap_prefix") + ": "):  # the summary already is the state: keep only the counts line
                     recap = recap.partition("\n")[2]
-                if resumo and not recap:  # summary block alone: the screen still has 3 lines (summary, count line, lock)
+                if resumo and not recap:  # summary block alone: the screen still has 3 lines with the lock on (summary, count line, lock)
                     recap = t("recap_resume")
                 if not resumo and texto.strip():
                     fallback = t("handoff_summary_fallback", max=MAX_HANDOFF_SUMMARY)

@@ -23,7 +23,7 @@ declare module 'claude-code' {
       botao: boolean
       compact: { c: number; origem: string } | null
       carregado: boolean
-      recap: string | null
+      recap: { ts: number; tela: string; gen: number } | null
     }
   }
 }

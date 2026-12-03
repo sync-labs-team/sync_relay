@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { MSG, aprendidoPrecisaRefazer, arquivoAprendido, arquivoLang, arquivoTela, textoDoRecap, compactacao, CONTAGEM_S, configFile, defaultHandoffDir, deveAvisar, escolherLimiar, janela1m, LIMIAR_ACIMA, limiarAprendido, nomeArquivo, parseConfig, pontoDeTroca, resolveLang, slug, TETO_ESCRITA_MS } from './hooks/register'
+import { MSG, aprendidoPrecisaRefazer, arquivoAprendido, arquivoLang, arquivoTela, copiaDoRecap, compactacao, CONTAGEM_S, configFile, defaultHandoffDir, deveAvisar, escolherLimiar, janela1m, LIMIAR_ACIMA, limiarAprendido, nomeArquivo, parseConfig, pontoDeTroca, resolveLang, slug, TETO_ESCRITA_MS } from './hooks/register'
 
 // Existing assertions use the pt-BR wording: pin the language (the test host locale is not stable).
 const pt = (on: any) => on('env.get', (_: any, e: any) => ({ value: e.name === 'SYNC_RELAY_LANG' ? 'pt-BR' : undefined }))
@@ -1883,6 +1883,7 @@ toastMs: (number | undefined)[]
   langArq: { v: string | null } // _lang.json: o idioma que o nucleo resolveu (null: nao existe)
   lido: { v: string | null } // a copia reivindicada por fs.rename (_tela-p<PID>.json.lido): o que o mod leu
   aoLer: { v: (() => void) | null } // roda uma vez quando o mod le a copia (o nucleo grava a nova nesse instante)
+  aoRenomear: { v: (() => Promise<void>) | null } // antes de o rename pendente efetivamente reivindicar a copia
   tamanho: { v: number } // fs.stat().size da copia
 }
 
@@ -1918,6 +1919,7 @@ async function auto(
     lido: { v: null },
     langArq: { v: o.langArq ?? null },
     aoLer: { v: null },
+    aoRenomear: { v: null },
     tamanho: { v: 1 },
     removidos: [],
     mem,
@@ -2021,8 +2023,11 @@ toastMs: [],
   on('fs.stat', (_: any, e: any) => ({
     value: { mtimeMs: (globalThis as any).MT ?? 1e12, size: String(e.path).includes('_tela-') ? c.tamanho.v : 1 },
   }))
-  on('fs.rename', (_: any, e: any) => {
+  on('fs.rename', async (_: any, e: any) => {
     // atomico: a copia sai do nome original; o que o nucleo gravar depois vai para o nome original, intacto
+    const f = c.aoRenomear.v
+    c.aoRenomear.v = null
+    if (f) await f()
     if (!String(e.from).includes('_tela-') || c.tela.v === null) throw new Error('nao existe')
     c.lido.v = c.tela.v
     c.tela.v = null
@@ -4644,6 +4649,47 @@ test('recap do /clear: mensagem enviada durante o recarregar (antes do id novo) 
   expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeUndefined()
 })
 
+test('recap D1: rename da busca antiga reivindica a copia do /clear mais novo, com o mesmo id', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  await clearReal($, c, c.sid.v)
+  c.aoRenomear.v = async () => {
+    await clearReal($, c, c.sid.v)
+    c.tela.v = copia(c, 'RECAP NOVO')
+  }
+  await c.relogio.advance(5_000)
+  expect(await olhar($, { type: 'Text', text: 'RECAP NOVO' })).toBeDefined()
+})
+
+test('recap D1: copia reivindicada antes de o estado do /clear mais novo zerar sobrevive ao reset', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  await clearReal($, c, c.sid.v)
+  c.aoRenomear.v = async () => {
+    await $.session.end({ reason: 'clear' } as never)
+    c.tela.v = copia(c, 'RECAP NOVO')
+  }
+  await c.relogio.advance(2_500) // o timer antigo reivindicou a copia nova, antes de o novo estado nascer
+  expect(c.tela.v).toBeNull()
+  for (const k of ESTADO) c.zerados.add(k)
+  await c.relogio.advance(3_000)
+  expect(await olhar($, { type: 'Text', text: 'RECAP NOVO' })).toBeDefined()
+})
+
+test('recap D2: copia tolerada de antes do /clear cede lugar a mais nova durante a busca', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  c.tela.v = copia(c, 'RECAP ANTERIOR', -1_000)
+  await clearReal($, c, c.sid.v)
+  await c.relogio.advance(3_000)
+  expect(await olhar($, { type: 'Text', text: 'RECAP ANTERIOR' })).toBeDefined()
+  c.tela.v = copia(c, 'RECAP NOVO')
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: 'RECAP NOVO' })).toBeDefined()
+  expect(await olhar($, { type: 'Text', text: 'RECAP ANTERIOR' })).toBeUndefined()
+  c.tela.v = copia(c, 'RECAP ATRASADO', -2_000)
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: 'RECAP NOVO' })).toBeDefined()
+  expect(await olhar($, { type: 'Text', text: 'RECAP ATRASADO' })).toBeUndefined()
+})
+
 test('recap do /clear: copia acima de 64 KiB e ignorada e apagada sem ser lida', async ($, on) => {
   const c = await auto($, on, { ligado: false })
   c.tela.v = copia(c)
@@ -4654,11 +4700,11 @@ test('recap do /clear: copia acima de 64 KiB e ignorada e apagada sem ser lida',
   expect(c.removidos.some(p => p.endsWith('.lido'))).toBe(true)
 })
 
-test('textoDoRecap e arquivoTela: versao, texto e caracteres de controle; o arquivo fica ao lado do learned.json', () => {
-  expect(textoDoRecap(JSON.stringify({ v: 1, ts: 10, tela: 'a\u001b[31m\nb\u0007' }), 9_000)).toBe('a[31m\nb')
-  expect(textoDoRecap('{"v":2,"ts":10,"tela":"a"}', 0)).toBeNull()
-  expect(textoDoRecap('{"v":1,"ts":10,"tela":"  "}', 0)).toBeNull()
-  expect(textoDoRecap('nao e json', 0)).toBeNull()
+test('copiaDoRecap e arquivoTela: versao, texto e caracteres de controle; o arquivo fica ao lado do learned.json', () => {
+  expect(copiaDoRecap(JSON.stringify({ v: 1, ts: 10, tela: 'a\u001b[31m\nb\u0007' }), 9_000)).toEqual({ ts: 10, tela: 'a[31m\nb' })
+  expect(copiaDoRecap('{"v":2,"ts":10,"tela":"a"}', 0)).toBeNull()
+  expect(copiaDoRecap('{"v":1,"ts":10,"tela":"  "}', 0)).toBeNull()
+  expect(copiaDoRecap('nao e json', 0)).toBeNull()
   expect(arquivoTela(true, { LOCALAPPDATA: 'C:\\L' }, null, 'p7')).toBe('C:\\L\\sync_relay\\_tela-p7.json')
   expect(arquivoTela(false, {}, '/home/a', 'p7')).toBe('/home/a/.local/state/sync_relay/_tela-p7.json')
 })

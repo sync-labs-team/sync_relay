@@ -1435,6 +1435,13 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         m = self.msg("claude", "pt-BR", "<!-- sync-relay-summary -->\n" + "- l\n" * 12 + "<!-- /sync-relay-summary -->\n\n**Pedido:** fazer X\n", self.OFF)
         self.assertEqual(m.splitlines()[0], "Resumo: l")  # block refused (too long), no state: first non-empty line outside the comments
 
+    def test_resumo_aceita_dez_linhas_normalizadas_mas_nao_onze(self):
+        for n in (10, 11):
+            with self.subTest(n=n):
+                linhas = [f"- item {i}" for i in range(n)]
+                corpo = "<!-- sync-relay-summary -->\n## Summary\n\n" + "\n\n".join(linhas) + "\n<!-- /sync-relay-summary -->\n"
+                self.assertEqual(relay.resumo_da_passagem(corpo), "\n".join(linhas) if n == 10 else "")
+
     def test_o_idioma_resolvido_vai_para_o_mod_em__lang_json(self):  # proof 03/12: toast in English next to a pt-BR band
         arq = BASE / "_lang.json"
         arq.unlink(missing_ok=True)
@@ -1442,6 +1449,14 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         self.assertEqual(json.loads(arq.read_text("ascii")), {"v": 1, "lang": "pt-BR"})
         self.msg("claude", "en", "## Current state\nx\n", self.OFF)
         self.assertEqual(json.loads(arq.read_text("ascii")), {"v": 1, "lang": "en"})
+        arq.unlink()
+
+    def test_idioma_no_inicio_sem_adaptive(self):
+        arq = BASE / "_lang.json"
+        arq.unlink(missing_ok=True)
+        rodar("claude", SS, {**CLI, "LANG": "pt_BR.UTF-8"}, {"adaptive": False})
+        self.assertTrue(arq.exists())
+        self.assertEqual(json.loads(arq.read_text("ascii")), {"v": 1, "lang": "pt-BR"})
         arq.unlink()
 
     def test_so_a_passagem_tem_recap_e_arquivo_ilegivel_nao_quebra(self):
@@ -3272,7 +3287,7 @@ class Disco(AprendeBase):
             historia(t, n=2)
             env = {**CLI, "CLAUDE_CONFIG_DIR": str(Path(t) / "cc")}
             rodar("claude", SS, env, {"adaptive": False})
-            self.assertFalse(BASE.exists())
+            self.assertEqual(list(BASE.iterdir()), [BASE / "_lang.json"])  # language is independent of learning
             rodar("claude", SS, env)
             for _ in range(200):  # the learner is a detached child: wait for it
                 if len(list((BASE / "stats").glob("claude-*.json"))) == 2 and not (BASE / "learn.lock").exists():
@@ -3397,7 +3412,10 @@ class Comando(AprendeBase):
                     relay.main()
                 self.assertFalse(aprende.called, "adaptive off must not start learning")
                 self.assertFalse(po.called, "adaptive off must not spawn a learner")
-                self.assertFalse(BASE.exists())
+                if args == ["claude"]:
+                    self.assertEqual(list(BASE.iterdir()), [BASE / "_lang.json"])
+                else:
+                    self.assertFalse(BASE.exists())
                 if args[0] == "learn":
                     self.assertEqual(saida.getvalue(), "claude: adaptive=off\n")
 
