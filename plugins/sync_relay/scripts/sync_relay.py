@@ -312,37 +312,44 @@ def idioma_do_claude(cli, cwd, env, home):
     return None
 
 
+def _locale_nativo():
+    """The Windows user locale name ("pt-BR") straight from kernel32, no subprocess; "" when it cannot be asked."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(85)
+        return buf.value if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85) else ""
+    except Exception:
+        return ""
+
+
 def _locale_do_sistema(getlocale, nt):
+    """The system locale as a lower-case string ("" when there is none)."""
     try:
         loc = (getlocale()[0] or "")
     except (ValueError, TypeError):
         loc = ""
-    if not loc and nt:  # getlocale came back empty: ask Windows directly, no subprocess
-        try:
-            import ctypes
-            buf = ctypes.create_unicode_buffer(85)
-            if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85):
-                loc = buf.value
-        except Exception:
-            loc = ""
-    return lang_livre(loc.lower())
+    if not loc and nt:  # getlocale came back empty: ask Windows directly
+        loc = _locale_nativo()
+    return loc.lower()
 
 
 def escolher_lang(cfg_lang, env, getlocale=locale.getlocale, claude=None, nt=None):
     """env SYNC_RELAY_LANG, then config `lang` (unknown or auto: skipped), then Claude Code's `language` (raw string), then the machine:
-    on Windows the system locale first (LANG there is usually the Git Bash/MSYS one), then LC_ALL/LC_MESSAGES/LANG; elsewhere the reverse."""
+    on Windows the system locale alone when it exists (pt is pt-BR, es is es, anything else en; LANG there is usually the Git Bash/MSYS
+    one, so LC_ALL/LC_MESSAGES/LANG count only when the locale is empty); elsewhere those variables first, then the locale."""
     nt = os.name == "nt" if nt is None else nt
     for v in (env.get("SYNC_RELAY_LANG"), cfg_lang):
         if lang_conhecido(v):
             return lang_conhecido(v)
     if lang_livre(claude):  # an unknown name: the system decides
         return lang_livre(claude)
-    if nt and _locale_do_sistema(getlocale, nt):
-        return _locale_do_sistema(getlocale, nt)
+    sistema = _locale_do_sistema(getlocale, nt)
+    if nt and sistema:
+        return lang_livre(sistema) or "en"
     for k in ("LC_ALL", "LC_MESSAGES", "LANG"):  # POSIX precedence; the first one set wins
         if env.get(k):
             return lang_livre(env[k]) or "en"
-    return _locale_do_sistema(getlocale, False) or "en"
+    return lang_livre(sistema) or "en"
 
 
 def _carregar(nome):
@@ -1954,33 +1961,45 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
         return "erro:" + type(e).__name__
 
 
-MAX_LOG_CLEAR = 50  # lines kept in stats/clear.log
+MAX_LOG_CLEAR = 50  # lines kept in stats/clear.log once it is trimmed
+LIMITE_LOG_CLEAR = 8192  # bytes: past this the file is cut back to the last MAX_LOG_CLEAR lines
 
 
-def registrar_clear(base, evento, pid, t0, resultado):
-    """One line per /clear hook in <state>/stats/clear.log (UTC time, event, CLAUDE_PID, ms since the hook began, outcome); the last
-    MAX_LOG_CLEAR lines stay. No conversation text. Never raises: a log that cannot be written is only a missing line.
-    shortcut: read-modify-write without a lock, two hooks at the same instant may drop a line, when it matters switch to O_APPEND + trim."""
+def registrar_clear(base, evento, pid, t0, resultado, prazo=None):
+    """One line per /clear hook in <state>/stats/clear.log (UTC time, event, CLAUDE_PID, ms since the hook began, outcome). One append,
+    so two hooks at the same instant both leave their line; the file is cut back to the last MAX_LOG_CLEAR lines when it passes
+    LIMITE_LOG_CLEAR bytes. Past `prazo` (a time.monotonic value) nothing is written. No conversation text. Never raises.
+    shortcut: the trim rewrites the file, a line appended during that instant can be lost, when it matters trim under a lock."""
+    tmp = None
     try:
+        if prazo is not None and time.monotonic() >= prazo:
+            return
         pasta = pasta_segura(os.path.join(base, "stats"), True)
         if pasta is None:
             return
         arq = os.path.join(pasta, "clear.log")
-        try:
-            with open(arq, "rb") as f:
-                antigas = f.read(MAX_LOG_CLEAR * 200).decode("ascii", "replace").splitlines()
-        except OSError:
-            antigas = []
         res = re.sub(r"[^A-Za-z0-9_:-]", "?", str(resultado))[:60]
         pid = pid if re.fullmatch(r"[0-9]{1,10}", pid or "") else "-"
-        nova = "%s %s pid=%s ms=%d %s" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), evento, pid,
-                                         max(0, round((time.monotonic() - t0) * 1000)), res)
-        tmp = "%s.%d.tmp" % (arq, os.getpid())
-        with open(tmp, "w", encoding="ascii") as f:
-            f.write("\n".join((antigas + [nova])[-MAX_LOG_CLEAR:]) + "\n")
-        os.replace(tmp, arq)
+        nova = "%s %s pid=%s ms=%d %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), evento, pid,
+                                            max(0, round((time.monotonic() - t0) * 1000)), res)
+        with open(arq, "ab") as f:
+            f.write(nova.encode("ascii"))
+        if os.path.getsize(arq) > LIMITE_LOG_CLEAR:
+            with open(arq, "rb") as f:
+                ultimas = f.read().decode("ascii", "replace").splitlines()[-MAX_LOG_CLEAR:]
+            tmp = "%s.%d.tmp" % (arq, os.getpid())
+            with open(tmp, "w", encoding="ascii") as f:
+                f.write("\n".join(ultimas) + "\n")
+            os.replace(tmp, arq)
+            tmp = None
     except Exception:
         pass
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def recap_guardado(chave, env, home, nt, ler=True):
@@ -2083,7 +2102,7 @@ def processar(d, cli, env, home, nt):
     if evento == "SessionEnd":
         if cli == "claude" and tipo is True and d.get("reason") == "clear":
             res = recap_no_fim(d, cfg, env, home, nt, t, chave, t0 + PRAZO_RECAP)
-            registrar_clear(base_aprendizado(env, home, nt), "SessionEnd", env.get("CLAUDE_PID"), t0, res)
+            registrar_clear(base_aprendizado(env, home, nt), "SessionEnd", env.get("CLAUDE_PID"), t0, res, t0 + PRAZO_RECAP)
         return None, None
     if texto == "relay learn":  # the explicit command is also available when host detection is inconclusive
         r = resumo_aprendizado(cfg, cli, env, home, nt, t).replace("sync_relay: ", "sync_relay learn: ", 1)

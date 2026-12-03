@@ -3500,6 +3500,12 @@ class Correcoes(AprendeBase):  # review of 0.3.0: findings 1-8
 
 
 class IdiomaAuto(unittest.TestCase):  # `lang` auto is the default; the cases of the 0.3.0 decision
+    def setUp(self):  # the native Windows query (ctypes) must not leak the machine's locale into the cases
+        from unittest import mock
+        self.nativo = mock.patch.object(relay, "_locale_nativo", return_value="", create=True)
+        self.nativo.start()
+        self.addCleanup(self.nativo.stop)
+
     def test_explicito_vence(self):
         self.assertEqual(relay.escolher_lang("en", {"LANG": "pt_BR.UTF-8"}, lambda: ("pt_BR", "x"), claude="portuguese"), "en")
         self.assertEqual(relay.escolher_lang("pt-BR", {"LANG": "en_US.UTF-8"}, lambda: ("en_US", "x"), claude="english"), "pt-BR")
@@ -3518,6 +3524,14 @@ class IdiomaAuto(unittest.TestCase):  # `lang` auto is the default; the cases of
         f = relay.escolher_lang
         self.assertEqual(f("auto", {"LANG": "en_US.UTF-8"}, lambda: ("pt_BR", "cp1252"), nt=True), "pt-BR")  # Git Bash LANG loses
         self.assertEqual(f("auto", {"LANG": "pt_BR.UTF-8"}, lambda: (None, None), nt=True), "pt-BR")  # empty getlocale: falls to LANG
+
+    def test_windows_locale_nao_suportado_da_en(self):  # the system locale decides alone: fr_FR + LANG=pt_BR is en
+        f = relay.escolher_lang
+        self.assertEqual(f("auto", {"LANG": "pt_BR.UTF-8"}, lambda: ("fr_FR", "cp1252"), nt=True), "en")
+        relay._locale_nativo.return_value = "fr-FR"  # same through the native query
+        self.assertEqual(f("auto", {"LANG": "pt_BR.UTF-8"}, lambda: (None, None), nt=True), "en")
+        relay._locale_nativo.return_value = "pt-BR"
+        self.assertEqual(f("auto", {"LANG": "en_US.UTF-8"}, lambda: (None, None), nt=True), "pt-BR")
 
     def test_posix_prefere_lang(self):
         f = relay.escolher_lang
@@ -3563,7 +3577,50 @@ class LogDoClear(RecapSemPassagem):
             for i in range(60):
                 relay.registrar_clear(t, "SessionEnd", "42", time.monotonic(), "gravou")
             l = (Path(t, "stats", "clear.log")).read_text("ascii").splitlines()
-        self.assertEqual(len(l), 50)
+        self.assertTrue(50 <= len(l) < 150, len(l))  # trimmed back to the last 50 once the file passes the limit
+        self.assertTrue(l[-1].endswith("gravou"))
+
+    def test_prazo_vencido_nao_escreve(self):
+        with tempfile.TemporaryDirectory() as t:
+            relay.registrar_clear(t, "SessionEnd", "42", time.monotonic(), "gravou", time.monotonic() - 1)
+            self.assertFalse(Path(t, "stats", "clear.log").exists())
+            relay.registrar_clear(t, "SessionEnd", "42", time.monotonic(), "gravou", time.monotonic() + 60)
+            self.assertTrue(Path(t, "stats", "clear.log").exists())
+
+    def test_sessionend_vencido_nao_registra(self):  # the hook never passes its deadline because of the log
+        from unittest import mock
+        d = {"hook_event_name": "SessionEnd", "reason": "clear", "session_id": self.A, "transcript_path": self.sessao(*self.basico()), "cwd": "C:\\Proj\\A"}
+        env = {**SBENV, **self.ENV, "SYNC_RELAY_CONFIG": str(SB / "config.json")}
+        (SB / "config.json").write_text(json.dumps(BASE_CFG), "utf-8")
+        with mock.patch.object(relay, "PRAZO_RECAP", -1):
+            relay.processar(d, "claude", env, str(SB), os.name == "nt")
+        self.assertFalse(self.LOG.exists())
+        relay.processar(d, "claude", env, str(SB), os.name == "nt")  # control: in time, it is logged
+        self.assertTrue(self.LOG.exists())
+
+    def test_dois_ganchos_ao_mesmo_tempo_nao_perdem_linha(self):
+        from unittest import mock
+        real, fundo = time.monotonic, []
+        def intercala():  # a second hook runs while the first is in the middle of its work
+            if not fundo:
+                fundo.append(1)
+                relay.registrar_clear(t, "SessionStart", "43", real(), "mostrou")
+            return real()
+        with tempfile.TemporaryDirectory() as t:
+            with mock.patch.object(relay.time, "monotonic", side_effect=intercala):
+                relay.registrar_clear(t, "SessionEnd", "42", real(), "gravou")
+            l = Path(t, "stats", "clear.log").read_text("ascii").splitlines()
+        self.assertEqual(len(l), 2, l)
+
+    def test_falha_ao_aparar_nao_deixa_temporario(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            for _ in range(200):
+                relay.registrar_clear(t, "SessionEnd", "42", time.monotonic(), "gravou")
+            with mock.patch.object(relay.os, "replace", side_effect=OSError("x")):
+                for _ in range(3):
+                    relay.registrar_clear(t, "SessionEnd", "42", time.monotonic(), "gravou")
+            self.assertEqual(os.listdir(Path(t, "stats")), ["clear.log"])
 
     def test_falha_do_log_nao_quebra_o_gancho(self):
         self.BASE.mkdir(parents=True, exist_ok=True)
