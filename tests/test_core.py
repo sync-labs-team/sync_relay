@@ -1541,7 +1541,7 @@ class RecapSemPassagem(Limpo):
         linhas, tarefas = self.basico()
         out = self.ida_e_volta(linhas, tarefas)
         m = self.tela(out)
-        self.assertEqual(m.split("sync_relay:")[0].splitlines(), [self.HEAD + " \u00b7 2 done, 2 open", "  \u25b8 #1 Doing one [in progress]",
+        self.assertEqual(m.split("🔒")[0].splitlines(), [self.HEAD + " \u00b7 2 done, 2 open", "  \u25b8 #1 Doing one [in progress]",
                                                                   "  \u25b8 #2 Later two"])
         self.assertNotIn("fix X", self.cx(out))  # recap_context is off by default
 
@@ -1551,7 +1551,7 @@ class RecapSemPassagem(Limpo):
                                                                            self.tarefa(6, "Done six", "completed")]
         out = self.ida_e_volta(linhas, tarefas, cfg={"recap_context": True})
         m, c = self.tela(out), self.cx(out)
-        m = m.split("sync_relay:")[0].rstrip()  # the lock notice is its own line, printed at every start, with or without /clear
+        m = m.split("🔒")[0].rstrip()  # the lock notice is its own line, printed at every start, with or without /clear
         self.assertLessEqual(len(m.splitlines()), 5)
         self.assertEqual(m.splitlines()[1], "  ▸ #5 Doing five [in progress]")
         self.assertEqual(sum("▸ #" in x for x in m.splitlines()), 3)
@@ -2409,9 +2409,8 @@ class ArquivoDoRepo(Limpo):  # v0.2.1: <repo>/.claude/sync_relay.json only loose
     def test_libera_e_avisa_uma_vez(self):
         r = _bash("cargo xtask ci", cwd=str(self.repo / "sub" / "deep"))  # parent up to the git root
         self.assertEqual(list(r), ["systemMessage"])
-        self.assertIn("sync_relay: ", r["systemMessage"])
         self.assertIn("sync_relay.json", r["systemMessage"])
-        self.assertIn("`cargo xtask ci`", r["systemMessage"])
+        self.assertIn("+2", r["systemMessage"])
         self.assertIsNone(_bash("cargo xtask ci", cwd=str(self.repo)))  # once per session
         self.assertIsNone(_bash("cargo xtask ci --locked", cwd=str(self.repo)))
         r2 = _bash("cargo xtask ci", cwd=str(self.repo), extra={"session_id": "s-other"})
@@ -2518,6 +2517,12 @@ class ModoDaSessao(Limpo):  # v0.2.1: /relay off | remind | on, typed as a word 
             for palavra in ("relay off", "relay remind", "SYNC_RELAY_MODE", "read_commands", "sync_relay.json"):
                 self.assertNotIn(palavra, t["denied"])
             self.assertIn("/relay off", t["lock_hint"])
+        for t in (EN, PT, ES):  # the screen shows one short line per lock notice
+            for k, kw in (("lock_hint", {}), ("repo_released", {"n": 12}), ("pattern_ignored", {"n": 12})):
+                m = t[k].format(**kw)
+                self.assertNotIn(chr(10), m)
+                self.assertLessEqual(len(m), 90, m)
+            self.assertIn("/relay off", t["lock_hint"])
 
 
 class AliasAntigo(Limpo):  # v0.2.1: SYNCLABS_RELAY_* still work until 0.4.0
@@ -2614,7 +2619,7 @@ class Revisao021(Limpo):  # review of v0.2.1: findings A-F, each one failed befo
 
     def test_AE_padrao_ignorado_avisa(self):
         r = rodar("claude", SS, CLI, {"read_commands": ["git status", "[a-z]* *"]})
-        self.assertIn("[a-z]* *", _ss_msg(r))
+        self.assertIn(EN["pattern_ignored"].format(n=1), _ss_msg(r))
 
     def test_B_aspas_e_barra_nao_escondem_vetos(self):
         for c in ("tail '-f' small.txt", 'tail "-f" small.txt', "tail \\-f small.txt", "tail '--follow' small.txt",
@@ -2662,8 +2667,7 @@ class Revisao021(Limpo):  # review of v0.2.1: findings A-F, each one failed befo
         r = rodar("claude", {**SS, "cwd": str(self.repo)}, {**CLI, **P})
         m = _ss_msg(r)
         self.assertIn("sync_relay.json", m)
-        self.assertIn("cargo xtask ci", m)
-        self.assertIn("make *", m)
+        self.assertIn("+2 ", m)
         self.assertIsNone(rodar("claude", {**PRE, "tool_name": "Bash", "tool_input": {"command": "cargo xtask ci"}, "cwd": str(self.repo)}, {**CLI, **P}))  # already told
         outro = SB / "repo3"
         shutil.rmtree(outro, ignore_errors=True)
@@ -2671,7 +2675,7 @@ class Revisao021(Limpo):  # review of v0.2.1: findings A-F, each one failed befo
         (outro / ".claude").mkdir()
         (outro / ".claude" / "sync_relay.json").write_text(json.dumps({"allowed_commands": ["curl *"]}), "utf-8")
         r2 = rodar("claude", {**PRE, "tool_name": "Bash", "tool_input": {"command": "curl x"}, "cwd": str(outro)}, {**CLI, **P})
-        self.assertIn("curl *", _ss_msg(r2))  # cwd moved to another repo with another file: told again
+        self.assertIn("+1 ", _ss_msg(r2))  # cwd moved to another repo with another file: told again
         self.assertNotIn("sync_relay.json", _ss_msg(rodar("claude", {**SS, "cwd": str(SB)}, CLI)))  # no file, no notice
         self.assertNotIn("sync_relay.json", _ss_msg(rodar("claude", {**SS, "cwd": str(self.repo)}, CLI, {"mode": "off"})))
         self.assertNotIn("sync_relay.json", _ss_msg(rodar("claude", {**SS, "cwd": str(self.repo), "agent_id": "a"}, CLI)))

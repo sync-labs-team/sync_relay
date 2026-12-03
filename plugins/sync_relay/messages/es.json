@@ -50,10 +50,10 @@
   "mode_on": "sync_relay: bloqueo ACTIVADO en esta sesión.",
   "mode_ack": "[relay] El usuario cambió el modo del bloqueo en esta sesión. Nada que hacer: responde solo \"ok\".",
   "mode_failed": "sync_relay: no se pudo guardar el modo de esta sesión (sin carpeta de estado ni id de sesión utilizable); nada cambió. Define \"mode\" en el archivo de configuración o SYNC_RELAY_MODE.",
-  "repo_released": "sync_relay: {file} deja que la sesión principal ejecute: {pats}",
+  "repo_released": "🔓 +{n} comandos liberados por el repo (.claude/sync_relay.json)",
   "alias_warn": "sync_relay: la(s) variable(s) {names} aún valen, pero se van en la 0.4.0. Usa el nombre SYNC_RELAY_*.",
   "sub_wait": "{n} tarea(s) en segundo plano de esta sesión siguen ejecutándose (Claude Code manda a segundo plano todo Bash de más de unos 180 s). No devuelvas un resultado parcial: espera el aviso de fin y solo entonces envía tu informe final.",
   "long_command": "- comando largo: Claude Code manda a segundo plano todo Bash de más de ~180 s; espera el aviso de fin y devuelve el resultado final, nunca solo el parcial.",
-  "lock_hint": "sync_relay: bloqueo ACTIVADO. Para desactivarlo SOLO en esta sesión, escribe `/relay off` (o solo `relay off` sin el mod, o en Codex); `relay remind` deja solo el recordatorio, `relay on` devuelve el bloqueo. El bloqueo mantiene al modelo en su tarea; no es un sandbox.",
-  "pattern_ignored": "sync_relay: patrón(es) ignorado(s), la primera palabra debe ser literal (sin `*`, `?`, `[`): {pats}"
+  "lock_hint": "🔒 relay activo: la principal solo orquesta · /relay off lo desactiva",
+  "pattern_ignored": "⚠ relay: {n} patrón(es) ignorado(s) (1ª palabra literal)"
 }

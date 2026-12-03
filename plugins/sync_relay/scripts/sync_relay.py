@@ -771,9 +771,9 @@ def aviso_do_repo(d, pasta, cli, env, t):
     if not lista or not k or not marcar(pasta, "_repo-%s-%s.flag" % (k, fnv1a(arq + chr(0) + chr(10).join(lista)))):
         return None
     ok = [p for p in lista if _padrao_vale(p)]
-    msg = [t("repo_released", file=arq, pats=", ".join("`%s`" % p for p in ok[:6]) + (" (+%d)" % (len(ok) - 6) if len(ok) > 6 else ""))] if ok else []
+    msg = [t("repo_released", n=len(ok))] if ok else []
     if padroes_ignorados(lista):
-        msg.append(t("pattern_ignored", pats=", ".join("`%s`" % p for p in padroes_ignorados(lista))))
+        msg.append(t("pattern_ignored", n=len(padroes_ignorados(lista))))
     return chr(10).join(msg) or None
 
 
@@ -2222,7 +2222,7 @@ def processar(d, cli, env, home, nt):
             partes = [x for x in (menu, tab, fallback, pre, bloco) if x]
             if trava:  # for the USER only (systemMessage): the model is never told how to turn the lock off
                 ign = padroes_ignorados(cfg["read_commands"]) if cfg["allow_reads"] else []
-                extra = [t("lock_hint")] + ([t("pattern_ignored", pats=", ".join("`%s`" % p for p in ign))] if ign else [])
+                extra = [t("lock_hint")] + ([t("pattern_ignored", n=len(ign))] if ign else [])
                 extra.append(aviso_do_repo(d, pasta, cli, env, t))
                 aviso = {"systemMessage": chr(10).join(x for x in [(aviso or {}).get("systemMessage")] + extra if x)}
             if cli == "claude" and d.get("source") == "clear":

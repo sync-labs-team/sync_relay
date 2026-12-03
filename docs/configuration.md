@@ -75,7 +75,7 @@ Put this in the working directory or in a parent up to the git root (without a g
 { "allowed_commands": ["cargo xtask ci", "cargo xtask ci *"] }
 ```
 
-Same pattern format (first word literal) and same structural rule, whole command, no `!` entries. The file only loosens: it lets these Bash commands through in the main session and can never tighten anything. You are told before any command runs: at session start the plugin lists the patterns the file frees (`sync_relay: <repo>/.claude/sync_relay.json lets the main session run: `cargo xtask ci`, ...`), and again at the first release if the working directory moves to another repository with a different file (one notice per file and session). A broken file is ignored. It works even with `"allow_reads": false`. Nothing here replaces Claude Code's own permission prompts: the plugin only stops denying. Do not trust a file from a repository you do not trust: a pattern like `curl *` is yours to approve.
+Same pattern format (first word literal) and same structural rule, whole command, no `!` entries. The file only loosens: it lets these Bash commands through in the main session and can never tighten anything. You are told before any command runs: at session start the plugin shows how many commands the file frees (`+3 commands freed by the repo (.claude/sync_relay.json)`), and again at the first release if the working directory moves to another repository with a different file (one notice per file and session). A broken file is ignored. It works even with `"allow_reads": false`. Nothing here replaces Claude Code's own permission prompts: the plugin only stops denying. Do not trust a file from a repository you do not trust: a pattern like `curl *` is yours to approve.
 
 ## Session mode
 
