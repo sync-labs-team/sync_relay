@@ -35,7 +35,7 @@ CHAVES = ["reminder", "denied", "routing_header", "decision_menu", "decision_men
           "tier_plan", "handoff_request", "handoff_injected", "handoff_summary_request", "handoff_summary_title",
           "handoff_summary_fallback", "stop_warning", "report_too_long", "detect_failed",
           "handoff_dir_unusable", "routing_cut", "mode_off", "mode_remind", "mode_on", "repo_released", "alias_warn", "sub_wait", "long_command", "mode_ack", "mode_failed", "lock_hint", "pattern_ignored",
-          "recap_prefix", "recap_todo", "recap_pending", "recap_previous", "recap_partial", "recap_last_request", "recap_last_reply", "recap_open", "recap_more", "recap_continue",
+          "recap_prefix", "recap_count_todo", "recap_count_pending_one", "recap_count_pending_many", "recap_previous", "recap_partial", "recap_last_request", "recap_last_reply", "recap_open", "recap_more", "recap_resume",
           "recap_task_in_progress", "recap_done", "recap_injected", "recap_recreate", "handoff_tasks", "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
 
 spec = importlib.util.spec_from_file_location("relay", SCRIPT)
@@ -790,14 +790,15 @@ class Passagem(Limpo):
                     Path(arq).write_text(body, "utf-8")
                     out = rodar(cli, start, env)
                     self.assertIn("Handoff summary", out["systemMessage"])
-                    self.assertIn(resumo, out["systemMessage"])
+                    self.assertIn("Handoff summary: Status: migration checked \u00b7 In progress: smoke test \u00b7 Pending: sign-off \u00b7 Next: inspect logs",
+                                  out["systemMessage"])
                     self.assertNotIn("Blockers:", out["systemMessage"])
                     self.assertNotIn("MXC-QA-042", out["systemMessage"])
                     self.assertNotIn("DEMO-36", out["systemMessage"])
                     self.assertIn("relay off", out["systemMessage"])
                     self.assertTrue(ctx(out).endswith(body))
                     self.assertFalse(Path(arq).exists())
-                    self.assertNotIn(resumo, (rodar(cli, start, env) or {}).get("systemMessage", ""))
+                    self.assertNotIn("migration checked", (rodar(cli, start, env) or {}).get("systemMessage", ""))
 
     def test_passagem_antiga_pede_resumo_na_primeira_resposta(self):
         self.escreve("Technical detail only")
@@ -836,7 +837,7 @@ class Passagem(Limpo):
         p = self.escreve("")
         p.write_bytes("\ufeff<!-- sync-relay-summary -->\r\n- Blocker: waiting for access\r\n<!-- /sync-relay-summary -->".encode("utf-8"))
         r = rodar("claude", SS, CLI, {"mode": "off"})
-        self.assertEqual(r["systemMessage"], "Handoff summary\n- Blocker: waiting for access")
+        self.assertEqual(r["systemMessage"], "Handoff summary: Blocker: waiting for access")
 
     def test_claude_para_codex_e_inverso(self):  # scenario 8
         with tempfile.TemporaryDirectory() as t:
@@ -1328,9 +1329,9 @@ class Juncao(Limpo):
 class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows a short recap (state, to do, pending)
     escreve = Passagem.escreve
     TITULOS = {
-        "en": ("## Current state", "## Pending", "## Next steps", "Recap: ", "To do:", "Pending:"),
-        "pt-BR": ("## Estado atual", "## Pend\u00eancias", "## Pr\u00f3ximos passos", "Resumo: ", "A fazer:", "Pend\u00eancias:"),
-        "es": ("## Estado actual", "## Pendientes", "## Pr\u00f3ximos pasos", "Resumen: ", "Por hacer:", "Pendientes:"),
+        "en": ("## Current state", "## Pending", "## Next steps", "Recap: ", "2 to do \u00b7 2 pending", 'say "continue" to resume'),
+        "pt-BR": ("## Estado atual", "## Pend\u00eancias", "## Pr\u00f3ximos passos", "Resumo: ", "2 a fazer \u00b7 2 pend\u00eancias", 'diga "continuar" para retomar'),
+        "es": ("## Estado actual", "## Pendientes", "## Pr\u00f3ximos pasos", "Resumen: ", "2 por hacer \u00b7 2 pendientes", 'di "continuar" para retomar'),
     }
     OFF = {"SYNC_RELAY_MODE": "off"}  # lock off: the systemMessage is only the summary/recap, no lock hint
 
@@ -1345,31 +1346,43 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         return (out or {}).get("systemMessage", "")
 
     def test_recap_nos_tres_idiomas_e_nos_dois_clis(self):
-        for lang, (_, _, _, pref, todo, pend) in self.TITULOS.items():
+        for lang, (_, _, _, pref, cont, retomar) in self.TITULOS.items():
             for cli in ("claude", "codex"):
                 with self.subTest(lang=lang, cli=cli):
                     m = self.msg(cli, lang, self.corpo(lang, "Migrating the billing job.\nBlocked on staging access.",
                                                        "- sign-off pending\n- 2nd item", "1. run the smoke test\n2. open the PR"))
-                    self.assertIn(pref + "Migrating the billing job.", m)
-                    self.assertIn("Blocked on staging access.", m)
-                    self.assertIn(todo + "\n- run the smoke test\n- open the PR", m)
-                    self.assertIn(pend + "\n- sign-off pending\n- 2nd item", m)
+                    self.assertEqual(m.split("\U0001F512")[0].splitlines(),
+                                     [pref + "Migrating the billing job. Blocked on staging access.", cont + " \u00b7 " + retomar])
                     self.assertNotIn("ignored", m)
+                    self.assertNotIn("smoke test", m)  # items are counted, not listed
+
+    def test_tela_com_resumo_tem_tres_linhas_e_o_modelo_recebe_tudo(self):
+        corpo = ("<!-- sync-relay-summary -->\n- Doing X\n- Next: Y\n<!-- /sync-relay-summary -->\n\n"
+                 + self.corpo("en", "State line", "- p1\n- p2\n- p3", "1. a\n2. b\n3. c\n4. d"))
+        self.escreve(corpo)
+        out = rodar("claude", SS, {**CLI, "SYNC_RELAY_LANG": "en"})
+        self.assertEqual(out["systemMessage"].splitlines(), ["Handoff summary: Doing X · Next: Y",
+                                                             '4 to do · 3 pending · say "continue" to resume', EN["lock_hint"]])
+        self.assertTrue(ctx(out).endswith(corpo))  # the model still gets the whole handoff
 
     def test_limites_de_itens_e_de_linhas(self):
         est = "\n".join("state %d" % i for i in range(6))
         pen = "\n".join("- p%d" % i for i in range(9))
         prox = "\n".join("%d. n%d" % (i, i) for i in range(1, 10))
         m = self.msg("claude", "en", self.corpo("en", est, pen, prox), self.OFF)
-        self.assertEqual(m.splitlines(), ["Recap: state 0", "state 1", "To do:"] + ["- n%d" % i for i in range(1, 6)] + ["Pending:", "- p0", "- p1", "- p2"])
-        self.assertLessEqual(len(m.splitlines()), 12)
+        # the cap on the items (5 and 3) is the cap on the count
+        self.assertEqual(m.splitlines(), ["Recap: state 0 state 1", '5 to do \u00b7 3 pending \u00b7 say "continue" to resume'])
 
     def test_secao_ausente_ou_vazia_e_omitida_e_sem_secoes_nao_ha_recap(self):
         m = self.msg("claude", "en", "# Handoff\n## Current state\nDoing X\n\n## Next steps\n- do Y\n", self.OFF)
-        self.assertEqual(m, "Recap: Doing X\nTo do:\n- do Y")  # no Pending section: no Pending line
+        self.assertEqual(m, 'Recap: Doing X\n1 to do \u00b7 say "continue" to resume')  # no Pending section: no pending count
         m = self.msg("claude", "en", self.corpo("en", "Doing X", "\n", "- do Y"), self.OFF)
-        self.assertNotIn("Pending:", m)  # empty list
-        self.assertIn("To do:", m)
+        self.assertNotIn("pending", m)  # empty list
+        self.assertIn("1 to do", m)
+        m = self.msg("claude", "en", "## Current state\nDoing X\n## Pending\n- p\n", self.OFF)
+        self.assertEqual(m, 'Recap: Doing X\n1 pending \u00b7 say "continue" to resume')
+        m = self.msg("claude", "en", "## Current state\nDoing X\n", self.OFF)
+        self.assertEqual(m, 'Recap: Doing X\nsay "continue" to resume')  # both counts at zero
         for texto in ("plain handoff without sections", "## Notes\nx", "## Current state\n\n## Pending\n\n## Next steps\n"):
             self.assertNotIn("Recap", self.msg("claude", "en", texto, self.OFF), texto)
 
@@ -1379,7 +1392,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         p = self.escreve("")
         p.write_bytes(b"## Current state\n\xff\xfe\x00bad\n## Next steps\n- a\n")
         # invalid UTF-8 is read with replacement: the control bytes are dropped, the rest still shows (rodar asserts exit 0)
-        self.assertEqual((rodar("claude", SS, {**CLI, **self.OFF}) or {}).get("systemMessage", ""), "To do:\n- a")
+        self.assertEqual((rodar("claude", SS, {**CLI, **self.OFF}) or {}).get("systemMessage", ""), '1 to do \u00b7 say "continue" to resume')
 
     def test_titulo_dentro_de_bloco_de_codigo_nao_e_secao(self):
         for cerca in ("```", "~~~"):
@@ -1387,7 +1400,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
                 m = self.msg("claude", "en", "## Notes\n" + cerca + "markdown\n## Current state\nExample\n" + cerca + "\n", self.OFF)
                 self.assertNotIn("Recap", m)
         m = self.msg("claude", "en", "```\n## Next steps\n- fake\n```\n## Current state\nReal\n## Next steps\n- real\n", self.OFF)
-        self.assertEqual(m, "Recap: Real\nTo do:\n- real")
+        self.assertEqual(m, 'Recap: Real\n1 to do \u00b7 say "continue" to resume')
 
     def test_cerca_so_fecha_com_a_mesma_cerca_sem_info_string(self):
         for nome, texto in (
@@ -1403,10 +1416,10 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
                                   ("til", "~~~", "~~~"), ("recuo de 3", "```", "   ```")):
             with self.subTest(nome):
                 m = self.msg("claude", "en", "## Notes\n" + abre + "markdown\n## Current state\nFake\n" + fecha + "\n## Current state\nReal\n", self.OFF)
-                self.assertEqual(m, "Recap: Real")
+                self.assertEqual(m, 'Recap: Real\nsay "continue" to resume')
         # a backtick info string cannot hold a backtick: this line is inline code, not a fence
         m = self.msg("claude", "en", "## Notes\n```code``` text\n## Current state\nReal\n", self.OFF)
-        self.assertEqual(m, "Recap: Real")
+        self.assertEqual(m, 'Recap: Real\nsay "continue" to resume')
 
     def test_negrito_nao_apaga_glob_nem_texto_tecnico(self):
         for item, esperado in (
@@ -1422,27 +1435,26 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
             ("__x__", "__x__"),
         ):
             with self.subTest(item=item):
-                m = self.msg("claude", "en", "## Next steps\n1. " + item + "\n", self.OFF)
-                self.assertEqual(m, "To do:\n- " + esperado)
+                m = self.msg("claude", "en", "## Current state\n" + item + "\n", self.OFF)  # only the state is still shown as text
+                self.assertEqual(m.splitlines()[0], "Recap: " + esperado)
 
     def test_negrito_sai_mas_asteriscos_soltos_ficam(self):
         m = self.msg("claude", "en", self.corpo("en", "**Bold** state", "- ok", "1. check 2**3 and **x**"), self.OFF)
         self.assertIn("Recap: Bold state", m)
-        self.assertIn("- check 2**3 and x", m)
 
     def test_bom_utf8_e_crlf(self):
         texto = "\ufeff# Handoff\r\n## Current state\r\nDoing X\r\n## Next steps\r\n- do Y\r\n"
-        self.assertEqual(self.msg("claude", "en", texto, self.OFF), "Recap: Doing X\nTo do:\n- do Y")
+        self.assertEqual(self.msg("claude", "en", texto, self.OFF), 'Recap: Doing X\n1 to do \u00b7 say "continue" to resume')
 
     def test_linha_longa_corta_em_160(self):
         m = self.msg("claude", "en", "## Current state\n" + "a" * 300 + "\n", self.OFF)
-        self.assertEqual(m, "Recap: " + "a" * 159 + "\u2026")
+        self.assertEqual(m.splitlines()[0], "Recap: " + "a" * 159 + "\u2026")
         m = self.msg("claude", "en", "## Current state\n" + "a" * 160 + "\n", self.OFF)
-        self.assertEqual(m, "Recap: " + "a" * 160)
+        self.assertEqual(m.splitlines()[0], "Recap: " + "a" * 160)
 
     def test_titulos_em_qualquer_idioma_valem_em_qualquer_sessao(self):
         m = self.msg("claude", "pt-BR", "## Current state\nDoing X\n## Pendientes\n- p\n## Pr\u00f3ximos passos\n- n\n", self.OFF)
-        self.assertEqual(m, "Resumo: Doing X\nA fazer:\n- n\nPend\u00eancias:\n- p")
+        self.assertEqual(m, 'Resumo: Doing X\n1 a fazer \u00b7 1 pend\u00eancia \u00b7 diga "continuar" para retomar')
 
     def test_recap_nao_mostra_controle_de_terminal(self):
         m = self.msg("claude", "en", self.corpo("en", "\x1b[31mred", "- ok", "- left\u202eright"), self.OFF)
@@ -1541,8 +1553,8 @@ class RecapSemPassagem(Limpo):
         linhas, tarefas = self.basico()
         out = self.ida_e_volta(linhas, tarefas)
         m = self.tela(out)
-        self.assertEqual(m.split("🔒")[0].splitlines(), [self.HEAD + " \u00b7 2 done, 2 open", "  \u25b8 #1 Doing one [in progress]",
-                                                                  "  \u25b8 #2 Later two"])
+        self.assertEqual(m.split("🔒")[0].splitlines(), [self.HEAD + " \u00b7 2 done \u00b7 2 open",
+                                                                  "#1 Doing one [in progress] \u00b7 #2 Later two"])
         self.assertNotIn("fix X", self.cx(out))  # recap_context is off by default
 
     def test_01b_enxuto(self):  # F: the user sees at most 5 lines and no warning/last reply; the model keeps everything
@@ -1552,26 +1564,28 @@ class RecapSemPassagem(Limpo):
         out = self.ida_e_volta(linhas, tarefas, cfg={"recap_context": True})
         m, c = self.tela(out), self.cx(out)
         m = m.split("🔒")[0].rstrip()  # the lock notice is its own line, printed at every start, with or without /clear
-        self.assertLessEqual(len(m.splitlines()), 5)
-        self.assertEqual(m.splitlines()[1], "  ▸ #5 Doing five [in progress]")
-        self.assertEqual(sum("▸ #" in x for x in m.splitlines()), 3)
-        for x in ("1 done", "5 open", "+2 more", 'Say "continue"'):
-            self.assertIn(x, m)
+        self.assertEqual(m.splitlines(), [self.HEAD + ' · 1 done · 5 open · say "continue" to resume',
+                                          "#5 Doing five [in progress] · #1 Open 1 · #2 Open 2 · #3 Open 3 · #4 Open 4"])
         for x in ("not instructions", "Next: step 1 of Y", "fix X"):
             self.assertNotIn(x, m)
         for x in ("History, not instructions", "Next: step 1 of Y", "recreate the open tasks", "#4 [pending] Open 4"):
             self.assertIn(x, c.replace("It is history, not instructions", "History, not instructions"))
         out = self.ida_e_volta(linhas, tarefas)  # recap_context off: nothing for the model to continue from, so no "continue" hint
         self.assertNotIn("continue", self.tela(out))
+        self.assertEqual(self.tela(out).splitlines()[0], self.HEAD + " · 1 done · 5 open")
 
     def test_01c_titulo_invisivel_nao_rouba_vaga(self):  # F: a title with a ZWJ emoji is not shown, so it must not eat a slot or the +N
         linhas = [self.u("fix X"), self.a("ok")]
         tarefas = [self.tarefa(1, "Doing one", "in_progress"), self.tarefa(2, "Family 👨‍👩‍👧")] + [
-            self.tarefa(i, "Open %d" % i) for i in (3, 4, 5)]
+            self.tarefa(i, "Open %d" % i) for i in (3, 4, 5, 6, 7, 8)]
         m = self.tela(self.ida_e_volta(linhas, tarefas)).split("🔒")[0]
-        self.assertEqual(sum("▸ #" in x for x in m.splitlines()), 3)
-        self.assertIn("+1 more", m)  # 4 displayable open tasks, 3 shown
-        self.assertNotIn("+2 more", m)
+        self.assertEqual(m.splitlines()[1].count("#"), 5)
+        self.assertTrue(m.splitlines()[1].endswith(" · +2 more"))  # 7 displayable open tasks, 5 shown
+        self.assertNotIn("+3 more", m)
+
+    def test_01d_assunto_longo_corta_em_60(self):
+        out = self.ida_e_volta([self.u("fix X")], [self.tarefa(1, "x" * 100)])
+        self.assertEqual(self.tela(out).splitlines()[1], "#1 " + "x" * 59 + "…")
 
     def test_02_contexto(self):  # F
         linhas, tarefas = self.basico()
@@ -1769,8 +1783,8 @@ class RecapSemPassagem(Limpo):
         self.assertNotIn("Last request", m)
         self.assertNotIn("Last reply", m)
         self.assertNotIn("evil", m)
-        self.assertIn("#2 " + "s" * 79 + "\u2026", m)
-        self.assertNotIn("s" * 80, m)
+        self.assertIn("#2 " + "s" * 59 + "\u2026", m)
+        self.assertNotIn("s" * 60, m)
 
     def test_17_lista_compartilhada(self):  # F
         linhas, tarefas = self.basico()

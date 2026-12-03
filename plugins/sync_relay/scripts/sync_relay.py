@@ -1788,11 +1788,12 @@ def recap_da_passagem(texto, t):
             return fora[:RECAP_MAX[chave]]
 
         estado, prox, pend = itens("estado"), itens("prox"), itens("pend")
-        linhas = ([t("recap_prefix") + ": " + estado[0]] + estado[1:]) if estado else []
-        if prox:
-            linhas += [t("recap_todo") + ":"] + ["- " + x for x in prox]
-        if pend:
-            linhas += [t("recap_pending") + ":"] + ["- " + x for x in pend]
+        # one logical line per section: the Remote Control app puts "<hook> says:" before EVERY line of a systemMessage
+        linhas = [t("recap_prefix") + ": " + " ".join(estado)] if estado else []
+        cont = ([t("recap_count_todo", n=len(prox))] if prox else []) + (
+            [t("recap_count_pending_one" if len(pend) == 1 else "recap_count_pending_many", n=len(pend))] if pend else [])
+        if estado or prox or pend:
+            linhas.append(" · ".join(cont + [t("recap_resume")]))
         return "\n".join(linhas)
     except Exception:
         return ""
@@ -1909,22 +1910,25 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
         def linha(v):
             return _linha_visivel(" ".join(v.split()))
 
-        def curto(v):  # one screen line: 80 units and an ellipsis
-            return v if _u16(v) <= 80 else _cortar(v, 79) + "…"
+        def curto(v):  # one piece of a screen line: 60 units and an ellipsis
+            return v if _u16(v) <= 60 else _cortar(v, 59) + "…"
 
-        # what the USER sees: at most 5 lines (header, 3 open tasks, hint). The warning and the last reply go to the model only.
-        cab = t("recap_previous") + (" " + t("recap_partial") if parcial else "")
+        # what the USER sees: 2 lines (header, open tasks), because the Remote Control app prefixes every line. The warning and the last reply go to the model only.
+        cab = [t("recap_previous") + (" " + t("recap_partial") if parcial else "")]
         if tarefas:
-            cab += " \u00b7 " + ", ".join(([t("recap_done", n=feitas)] if feitas else []) + ([t("recap_open", n=len(abertas))] if abertas else []))
-        # a title that cannot be shown (control/ZWJ) is skipped before the 3-line cut, so it neither takes a slot nor hides in the +N
+            cab += ([t("recap_done", n=feitas)] if feitas else []) + ([t("recap_open", n=len(abertas))] if abertas else [])
+        if cfg["recap_context"]:
+            cab.append(t("recap_resume"))
+        # a title that cannot be shown (control/ZWJ) is skipped before the 5-task cut, so it neither takes a slot nor hides in the +N
         visiveis = [(i, st, v) for i, st, sub, _ in abertas for v in [linha(sub)] if v]
-        corpo = ["  \u25b8 #%d %s%s" % (i, curto(v), " [%s]" % t("recap_task_in_progress") if st == "in_progress" else "") for i, st, v in visiveis[:3]]
+        corpo = ["#%d %s%s" % (i, curto(v), " [%s]" % t("recap_task_in_progress") if st == "in_progress" else "") for i, st, v in visiveis[:5]]
+        if len(visiveis) > 5:
+            corpo.append(t("recap_more", n=len(visiveis) - 5))
         if not tarefas and pedido and linha(pedido):
-            corpo.append("  \u25b8 %s: %s" % (t("recap_last_request"), curto(linha(pedido))))
+            corpo.append("%s: %s" % (t("recap_last_request"), curto(linha(pedido))))
         if not corpo and not resposta and not tarefas:
             return "vazio"
-        dica = " \u00b7 ".join(([t("recap_more", n=len(visiveis) - 3)] if len(visiveis) > 3 else []) + ([t("recap_continue")] if cfg["recap_context"] else []))
-        tela = "\n".join([cab] + corpo + (["  " + dica] if dica else []))
+        tela = "\n".join([" · ".join(cab)] + ([" · ".join(corpo)] if corpo else []))
         dados, recriar = "", False
         if cfg["recap_context"]:  # only the data: the "untrusted history" mark is added at the SessionStart that shows it
             def lim(v, n):
@@ -2173,6 +2177,8 @@ def processar(d, cli, env, home, nt):
                 texto, usada, _, _ = pend
                 resumo = resumo_da_passagem(texto)
                 recap = recap_da_passagem(texto, t)
+                if resumo and recap.startswith(t("recap_prefix") + ": "):  # the summary already is the state: keep only the counts line
+                    recap = recap.partition("\n")[2]
                 if not resumo and texto.strip():
                     fallback = t("handoff_summary_fallback", max=MAX_HANDOFF_SUMMARY)
                 if cli == "codex" or not env.get("CLAUDE_CODE_TASK_LIST_ID"):  # a shared list is not recreated
@@ -2226,8 +2232,9 @@ def processar(d, cli, env, home, nt):
             if cli == "claude" and d.get("source") == "clear":
                 registrar_clear(base_aprendizado(env, home, nt), "SessionStart", env.get("CLAUDE_PID"), t0, "mostrou" if resumo or recap else "vazio")
             if resumo or recap:
-                aviso = {**(aviso or {}), "systemMessage": "\n".join(x for x in (
-                    t("handoff_summary_title") if resumo else "", resumo, recap, (aviso or {}).get("systemMessage")) if x)}
+                if resumo:  # one line: the Remote Control app prefixes each line
+                    resumo = t("handoff_summary_title") + ": " + " · ".join(re.sub(r"^\s*[-*]\s+", "", x).strip() for x in resumo.splitlines() if x.strip())
+                aviso = {**(aviso or {}), "systemMessage": "\n".join(x for x in (resumo, recap, (aviso or {}).get("systemMessage")) if x)}
             return _com_aviso(contexto(evento, "\n\n".join(partes)) if partes else None, aviso), mover
         except Exception as e:  # claimed but nothing will be printed: give it back, fail open
             if cli == "claude" and d.get("source") == "clear":
