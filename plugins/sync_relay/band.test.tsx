@@ -2020,14 +2020,22 @@ toastMs: [],
     if (c.idFalha.v) throw new Error('id indisponivel')
     return { value: c.sid.v }
   })
-  on('fs.stat', (_: any, e: any) => ({
-    value: { mtimeMs: (globalThis as any).MT ?? 1e12, size: String(e.path).includes('_tela-') ? c.tamanho.v : 1 },
-  }))
+  on('fs.stat', (_: any, e: any) => {
+    const t = String(e.path).includes('_tela-')
+    if (t && !String(e.path).endsWith('.lido') && c.tela.v === null) throw new Error('nao existe')
+    return { value: { mtimeMs: (globalThis as any).MT ?? 1e12, size: t ? c.tamanho.v : 1 } }
+  })
   on('fs.rename', async (_: any, e: any) => {
     // atomico: a copia sai do nome original; o que o nucleo gravar depois vai para o nome original, intacto
     const f = c.aoRenomear.v
     c.aoRenomear.v = null
     if (f) await f()
+    if (String(e.from).endsWith('.lido')) { // devolucao: a copia de outra sessao volta ao nome original
+      if (c.lido.v === null) throw new Error('nao existe')
+      c.tela.v = c.lido.v
+      c.lido.v = null
+      return { value: undefined }
+    }
     if (!String(e.from).includes('_tela-') || c.tela.v === null) throw new Error('nao existe')
     c.lido.v = c.tela.v
     c.tela.v = null
@@ -4581,7 +4589,7 @@ test('R5: "adaptive": false has no learned point to hide, so no warning and no "
 
 // ---------- recap do /clear na faixa (Claude Code 2.1.333+ so desenha o systemMessage do SessionStart(clear) no ctrl+o) ----------
 const RECAP = '↻ Sessão anterior (sem passagem) · 1 concluída · 1 aberta\n#2 Atualizar documentacao do modulo\n🔒 relay ligado (não é sandbox)'
-const copia = (c: Ctx, tela = RECAP, atraso = 0) => JSON.stringify({ v: 1, ts: (c.relogio.now() + atraso) / 1000, tela })
+const copia = (c: Ctx, tela = RECAP, atraso = 0, sid = c.sid.v) => JSON.stringify({ v: 1, ts: (c.relogio.now() + atraso) / 1000, sid, tela })
 
 test('recap do /clear: a faixa mostra a copia do nucleo (nao no celular), apaga o arquivo e some na mensagem da pessoa', async ($, on) => {
   const c = await auto($, on, { ligado: false })
@@ -4674,32 +4682,31 @@ test('recap D1: copia reivindicada antes de o estado do /clear mais novo zerar s
   expect(await olhar($, { type: 'Text', text: 'RECAP NOVO' })).toBeDefined()
 })
 
-test('recap D2: copia tolerada de antes do /clear cede lugar a mais nova durante a busca', async ($, on) => {
+test('recap laudo8 D2: copia de outra sessao nao aparece; a mais velha e apagada, a que nao e provadamente velha volta ao arquivo', async ($, on) => {
   const c = await auto($, on, { ligado: false })
-  c.tela.v = copia(c, 'RECAP ANTERIOR', -1_000)
-  await clearReal($, c, c.sid.v)
-  await c.relogio.advance(3_000)
-  expect(await olhar($, { type: 'Text', text: 'RECAP ANTERIOR' })).toBeDefined()
-  c.tela.v = copia(c, 'RECAP NOVO')
+  c.tela.v = copia(c, 'DE ONTEM', -60_000, 'sessao-antiga')
+  await clearReal($, c, 'sessao-atual')
   await c.relogio.advance(1_000)
-  expect(await olhar($, { type: 'Text', text: 'RECAP NOVO' })).toBeDefined()
-  expect(await olhar($, { type: 'Text', text: 'RECAP ANTERIOR' })).toBeUndefined()
-  c.tela.v = copia(c, 'RECAP ATRASADO', -2_000)
+  expect(c.tela.v).toBeNull() // provadamente anterior a este /clear: apagada
+  c.tela.v = copia(c, 'DE OUTRA', 500, 'sessao-mais-nova') // o /clear seguinte, que o mod ainda nao conhece
   await c.relogio.advance(1_000)
-  expect(await olhar($, { type: 'Text', text: 'RECAP NOVO' })).toBeDefined()
-  expect(await olhar($, { type: 'Text', text: 'RECAP ATRASADO' })).toBeUndefined()
+  expect(await olhar($, { type: 'Text', text: 'DE OUTRA' })).toBeUndefined()
+  expect(c.tela.v).not.toBeNull() // nao e desta sessao nem velha: fica para a dona
+  c.sid.v = 'sessao-mais-nova' // o motor troca o id: agora e a copia desta sessao
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: 'DE OUTRA' })).toBeDefined()
 })
 
-test('recap D4: copia vazia mais nova (um /clear sem nada a mostrar) apaga o recap exibido', async ($, on) => {
+test('recap laudo8 D2: dois /clear seguidos, o produtor do A (vazio) termina depois do B (com recap): o recap do B continua na tela', async ($, on) => {
   const c = await auto($, on, { ligado: false })
-  c.tela.v = copia(c, 'RECAP ANTERIOR', -1_000)
-  await clearReal($, c, c.sid.v)
-  await c.relogio.advance(3_000)
-  expect(await olhar($, { type: 'Text', text: 'RECAP ANTERIOR' })).toBeDefined()
-  c.tela.v = copia(c, '', 1_000) // o /clear seguinte, sem passagem e sem cadeado, grava a copia vazia
+  await clearReal($, c, 'aaaa-sessao-A')
+  await clearReal($, c, 'bbbb-sessao-B')
+  c.tela.v = copia(c, 'RECAP DO B', 0, 'bbbb-sessao-B')
   await c.relogio.advance(1_000)
-  expect(await olhar($, { type: 'Text', text: 'RECAP ANTERIOR' })).toBeUndefined()
-  expect(c.tela.v).toBeNull() // consumida
+  expect(await olhar($, { type: 'Text', text: 'RECAP DO B' })).toBeDefined()
+  c.tela.v = copia(c, '', 1_000, 'aaaa-sessao-A') // a copia vazia do A, gravada por ultimo (carimbo maior)
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: 'RECAP DO B' })).toBeDefined()
 })
 
 test('recap do /clear: copia acima de 64 KiB e ignorada e apagada sem ser lida', async ($, on) => {
@@ -4713,10 +4720,11 @@ test('recap do /clear: copia acima de 64 KiB e ignorada e apagada sem ser lida',
 })
 
 test('copiaDoRecap e arquivoTela: versao, texto e caracteres de controle; o arquivo fica ao lado do learned.json', () => {
-  expect(copiaDoRecap(JSON.stringify({ v: 1, ts: 10, tela: 'a\u001b[31m\nb\u0007' }), 9_000)).toEqual({ ts: 10, tela: 'a[31m\nb' })
-  expect(copiaDoRecap('{"v":2,"ts":10,"tela":"a"}', 0)).toBeNull()
-  expect(copiaDoRecap('{"v":1,"ts":10,"tela":"  "}', 0)).toEqual({ ts: 10, tela: '' }) // vazia: nada a mostrar, mas e a geracao mais nova
-  expect(copiaDoRecap('nao e json', 0)).toBeNull()
+  expect(copiaDoRecap(JSON.stringify({ v: 1, ts: 10, sid: 's1', tela: 'a\u001b[31m\nb\u0007' }))).toEqual({ ts: 10, sid: 's1', tela: 'a[31m\nb' })
+  expect(copiaDoRecap('{"v":2,"ts":10,"sid":"s1","tela":"a"}')).toBeNull()
+  expect(copiaDoRecap('{"v":1,"ts":10,"sid":"s1","tela":"  "}')).toEqual({ ts: 10, sid: 's1', tela: '' }) // vazia: nada a mostrar, mas e a copia dela
+  expect(copiaDoRecap('{"v":1,"ts":10,"tela":"a"}')).toEqual({ ts: 10, sid: null, tela: 'a' }) // sem sid: nenhuma sessao a reivindica
+  expect(copiaDoRecap('nao e json')).toBeNull()
   expect(arquivoTela(true, { LOCALAPPDATA: 'C:\\L' }, null, 'p7')).toBe('C:\\L\\sync_relay\\_tela-p7.json')
   expect(arquivoTela(false, {}, '/home/a', 'p7')).toBe('/home/a/.local/state/sync_relay/_tela-p7.json')
 })

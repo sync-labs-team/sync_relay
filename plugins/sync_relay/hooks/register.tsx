@@ -227,16 +227,15 @@ export function arquivoTela(windows: boolean, env: Env, home: string | null, cha
 }
 
 /**
- * The core's timestamp and sanitized recap lines, or null: not JSON, another version, written before this /clear (`desde`, ms;
- * a copy the band never read must not show at a later /clear) or no text field. Control characters other than the line break are dropped.
+ * The core's timestamp, session_id and sanitized recap lines, or null: not JSON, another version or no text field. `sid` is the session the
+ * copy belongs to (null when the core wrote none): the caller shows it only in that session. Control characters other than the line break are dropped.
  */
-export function copiaDoRecap(bruto: string, desde: number): { ts: number; tela: string } | null {
+export function copiaDoRecap(bruto: string): { ts: number; sid: string | null; tela: string } | null {
   try {
-    const e = JSON.parse(bruto) as { v?: unknown; ts?: unknown; tela?: unknown } | null
-    // shortcut: the hook may run before the mod sees /clear, so allow 2 s; use a destination token when the engine guarantees event ordering.
-    if (e?.v !== 1 || typeof e.ts !== 'number' || !Number.isFinite(e.ts) || e.ts * 1000 < desde - 2000 || typeof e.tela !== 'string') return null
+    const e = JSON.parse(bruto) as { v?: unknown; ts?: unknown; sid?: unknown; tela?: unknown } | null
+    if (e?.v !== 1 || typeof e.ts !== 'number' || !Number.isFinite(e.ts) || typeof e.tela !== 'string') return null
     const tela = e.tela.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '').slice(0, 4000).split('\n').slice(0, 12).join('\n').trim()
-    return { ts: e.ts, tela } // empty: that /clear had nothing to show, but it is the newest generation and replaces an older copy
+    return { ts: e.ts, sid: typeof e.sid === 'string' && e.sid !== '' ? e.sid : null, tela } // empty: that /clear had nothing to show
   } catch {
     return null
   }
@@ -1471,7 +1470,9 @@ const RECAP_MAX_BYTES = 65_536 // a copia do nucleo tem ~4 mil caracteres; acima
 /**
  * Reivindica a copia do recap que o nucleo grava no SessionStart(clear) (fs.rename atomico para `.lido`: so o que o mod
  * leu e apagado; a copia que o nucleo gravar depois fica no nome original), mostra na faixa e apaga o `.lido`.
- * Continua a busca ate o prazo, mesmo apos mostrar uma copia; so uma mais nova pode substitui-la. Nunca lanca.
+ * Continua a busca ate o prazo. So aparece a copia cujo session_id e o da sessao atual; a de outra sessao,
+ * se nao e provadamente anterior a este /clear, volta ao arquivo para a dona. Nunca lanca.
+ * shortcut: um arquivo por PID, entao a copia atrasada de um /clear pode sobrescrever a ainda nao lida do seguinte; um arquivo por session_id se isso importar.
  */
 function buscarRecap($: Engine, gen: number, tentativa = 0): void {
   $.clock.after(RECAP_PASSO_MS, async () => {
@@ -1489,24 +1490,30 @@ function buscarRecap($: Engine, gen: number, tentativa = 0): void {
       recapOcupado = true
       try {
         await $.fs.rename(arq, lido)
-        let bruto: string | null = null
+        let devolver = false // a copia de uma sessao mais nova que esta volta ao arquivo para a dona dela
         try {
-          if ((await $.fs.stat(lido)).size <= RECAP_MAX_BYTES) bruto = String(await $.fs.read(lido))
-        } finally {
-          await $.fs.remove(lido).catch(() => undefined)
-        }
-        // O rename pode ter reivindicado a copia do /clear seguinte: vale o carimbo da copia, nao o timer que a leu.
-        while (bruto !== null && recapClear !== null) {
-          const clear = recapClear
-          const desde = await clear.desde
-          if (clear !== recapClear) continue
-          const copia = copiaDoRecap(bruto, desde)
-          if (copia !== null && (clear.copia === null || copia.ts > clear.copia.ts)) {
-            clear.copia = { ...copia, gen: clear.gen }
-            await update($, recapTela, anterior => clear === recapClear ? clear.copia : anterior)
-            rastro($, `recap na faixa (${copia.tela.split('\n').length} linhas)`)
+          if ((await $.fs.stat(lido)).size <= RECAP_MAX_BYTES) {
+            const bruto = String(await $.fs.read(lido))
+            // O rename pode ter reivindicado a copia do /clear seguinte: so vale a copia cujo session_id e o desta sessao.
+            while (recapClear !== null) {
+              const clear = recapClear
+              const [desde, id] = await Promise.all([clear.desde, $.session.id()])
+              if (clear !== recapClear) continue
+              const copia = copiaDoRecap(bruto)
+              if (copia !== null && copia.sid === id) {
+                clear.copia = { ts: copia.ts, tela: copia.tela, gen: clear.gen }
+                await update($, recapTela, anterior => clear === recapClear ? clear.copia : anterior)
+                rastro($, `recap na faixa (${copia.tela.split('\n').length} linhas)`)
+              } else {
+                devolver = copia !== null && copia.ts * 1000 >= desde // so e apagada a copia provadamente anterior a este /clear
+              }
+              if (clear === recapClear) break
+            }
           }
-          if (clear === recapClear) break
+        } finally {
+          const arqExiste = devolver && await $.fs.stat(arq).then(() => true, () => false)
+          if (devolver && !arqExiste) await $.fs.rename(lido, arq).catch(() => $.fs.remove(lido).catch(() => undefined)) // o nucleo ja gravou outra: ela vale mais
+          if (!devolver || arqExiste) await $.fs.remove(lido).catch(() => undefined)
         }
       } catch {
         // ainda nao gravado, ilegivel ou sem recap

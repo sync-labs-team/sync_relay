@@ -1395,6 +1395,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         self.escreve(self.corpo("en", "Doing X", "- a", "- b"))
         out = rodar("claude", {**SS, "source": "clear"}, env)
         self.assertEqual(json.loads(tela.read_text("utf-8"))["tela"], out["systemMessage"])
+        self.assertEqual(json.loads(tela.read_text("utf-8"))["sid"], SS["session_id"])  # laudo8 D2: the copy names its session
         tela.unlink()
 
     def test_limites_de_itens_e_de_linhas(self):
@@ -1498,6 +1499,14 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         self.assertEqual(relay._u16(r), 280)
         r = relay._resumo_tela("x" * 270 + " #5 tail words here")  # the cut is the ordinary space after "tail", never the NBSP
         self.assertEqual(r, "x" * 270 + " #5 tail…")
+
+    def test_resumo_unidade_numero_nbsp_palavra_e_indivisivel(self):  # laudo8 D1
+        r = relay._resumo_tela("#" + "5" * 277 + " tail")  # the unit (283 units) cannot fit and nothing precedes it: hard cut, no dangling NBSP
+        self.assertEqual(r, "#" + "5" * 277 + "…")
+        r = relay._resumo_tela("x" * 273 + " #5 tail rest")  # the unit crosses the limit: cut before it, at the ordinary space
+        self.assertEqual(r, "x" * 273 + "…")
+        r = relay._resumo_tela("#" + "5" * 270 + " tail more")  # the unit fits: the word is kept whole, never cut after the NBSP
+        self.assertEqual(r, "#" + "5" * 270 + " tail…")
 
     def test_numero_da_tarefa_nao_fica_sozinho_no_fim_da_linha(self):  # proof 03/12 (3): "#5" alone at the end of a row
         corpo = "<!-- sync-relay-summary -->\n- Faltam as tarefas #1 a #6 e o item #12 da lista\n<!-- /sync-relay-summary -->\n"

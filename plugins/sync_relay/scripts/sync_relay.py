@@ -2090,13 +2090,14 @@ def recap_guardado(chave, env, home, nt, ler=True):
         return None
 
 
-def gravar_tela(chave, env, home, nt, tela):
+def gravar_tela(chave, env, home, nt, tela, sid=None):
     """Screen copy of the /clear recap for the mod: Claude Code 2.1.333+ draws the SessionStart(clear) systemMessage only under ctrl+o,
-    so the band (hooks/register.tsx) reads `_tela-p<PID>.json` in the state folder, shows it above the prompt and deletes it. Never raises."""
+    so the band (hooks/register.tsx) reads `_tela-p<PID>.json` in the state folder, shows it above the prompt and deletes it.
+    `sid` is the session_id of the NEW session: the band shows only the copy of the session it is in, whatever order the hooks finish. Never raises."""
     try:
         base = base_aprendizado(env, home, nt)
         if (chave or "").startswith("p") and pasta_segura(base, True) is not None:
-            salvar_estado(base, "_tela-%s.json" % chave, {"v": 1, "ts": time.time(), "tela": tela})
+            salvar_estado(base, "_tela-%s.json" % chave, {"v": 1, "ts": time.time(), "sid": sid if isinstance(sid, str) else "", "tela": tela})
     except Exception:
         pass
 
@@ -2320,8 +2321,8 @@ def processar(d, cli, env, home, nt):
                 if resumo:  # one line: the Remote Control app prefixes each line
                     resumo = t("handoff_summary_title") + ": " + _resumo_tela(" · ".join(re.sub(r"^\s*[-*]\s+", "", x).strip() for x in resumo.splitlines() if x.strip()))
                 aviso = {**(aviso or {}), "systemMessage": "\n".join(x for x in (resumo, recap, (aviso or {}).get("systemMessage")) if x)}
-            if cli == "claude" and d.get("source") == "clear":  # every /clear writes its copy, empty if nothing shows: the newest generation replaces an older one
-                gravar_tela(chave, env, home, nt, (aviso or {}).get("systemMessage") or "")
+            if cli == "claude" and d.get("source") == "clear":  # every /clear writes its copy (empty if nothing shows) with its own session_id: the band shows only the one of its session
+                gravar_tela(chave, env, home, nt, (aviso or {}).get("systemMessage") or "", d.get("session_id"))
             return _com_aviso(contexto(evento, "\n\n".join(partes)) if partes else None, aviso), mover
         except Exception as e:  # claimed but nothing will be printed: give it back, fail open
             if cli == "claude" and d.get("source") == "clear":
