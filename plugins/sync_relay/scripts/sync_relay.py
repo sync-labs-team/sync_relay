@@ -1689,6 +1689,51 @@ def resumo_da_passagem(texto):
     return re.sub(r"(?<![\w-])`?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`?(?![\w-])", ocultar_codigo, resumo)
 
 
+RECAP_SECOES = {"estado": ("estado atual", "current state", "estado actual"),
+                "pend": ("pendências", "pending", "pendientes"),
+                "prox": ("próximos passos", "next steps", "próximos pasos")}
+RECAP_MAX = {"estado": 2, "pend": 3, "prox": 5}  # 2 + 3 + 5 items + 2 list headers = 12 lines
+RECAP_ITEM = re.compile(r"^ {0,3}(?:[-*+]|[0-9]{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?(.+)$")
+RECAP_TITULO = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
+
+
+def recap_da_passagem(texto, t):
+    """Short visible recap from the three handoff sections (what the session is, to do, pending); "" when there is none.
+    Never raises: the SessionStart must not break because of it."""
+    try:
+        secoes, atual = {}, None
+        for linha in texto.removeprefix("\ufeff").splitlines():
+            m = RECAP_TITULO.match(linha)
+            if m:
+                nome = m[1].strip().rstrip(":").strip().lower()
+                atual = next((k for k, v in RECAP_SECOES.items() if nome in v and k not in secoes), None)
+                if atual:
+                    secoes[atual] = []
+            elif atual and linha.strip():
+                secoes[atual].append(linha)
+
+        def itens(chave):
+            fora = []
+            for linha in secoes.get(chave, []):
+                m = RECAP_ITEM.match(linha)
+                if chave == "estado" or m:
+                    v = (m[1] if m else linha).strip().replace("**", "")
+                    if any(category(c) in ("Cc", "Cf", "Zl", "Zp") for c in v):
+                        continue  # terminal control or bidi: never shown
+                    fora.append(v if len(v) <= 160 else v[:159] + "…")
+            return fora[:RECAP_MAX[chave]]
+
+        estado, prox, pend = itens("estado"), itens("prox"), itens("pend")
+        linhas = ([t("recap_prefix") + ": " + estado[0]] + estado[1:]) if estado else []
+        if prox:
+            linhas += [t("recap_todo") + ":"] + ["- " + x for x in prox]
+        if pend:
+            linhas += [t("recap_pending") + ":"] + ["- " + x for x in pend]
+        return "\n".join(linhas)
+    except Exception:
+        return ""
+
+
 def contexto(evento, texto):
     return {"hookSpecificOutput": {"hookEventName": evento, "additionalContext": texto}}
 
@@ -1786,10 +1831,11 @@ def processar(d, cli, env, home, nt):
         pend = handoff_pendente(d, cli, pasta, env)
         mover = pend[1:] if pend else None
         try:
-            bloco, cortado, fallback, resumo = "", False, "", ""
+            bloco, cortado, fallback, resumo, recap = "", False, "", "", ""
             if pend:
                 texto, usada, _, _ = pend
                 resumo = resumo_da_passagem(texto)
+                recap = recap_da_passagem(texto, t)
                 if not resumo and texto.strip():
                     fallback = t("handoff_summary_fallback", max=MAX_HANDOFF_SUMMARY)
                 bloco = t("handoff_injected", file=usada) + texto
@@ -1828,9 +1874,9 @@ def processar(d, cli, env, home, nt):
                 extra = [t("lock_hint")] + ([t("pattern_ignored", pats=", ".join("`%s`" % p for p in ign))] if ign else [])
                 extra.append(aviso_do_repo(d, pasta, cli, env, t))
                 aviso = {"systemMessage": chr(10).join(x for x in [(aviso or {}).get("systemMessage")] + extra if x)}
-            if resumo:
+            if resumo or recap:
                 aviso = {**(aviso or {}), "systemMessage": "\n".join(x for x in (
-                    t("handoff_summary_title"), resumo, (aviso or {}).get("systemMessage")) if x)}
+                    t("handoff_summary_title") if resumo else "", resumo, recap, (aviso or {}).get("systemMessage")) if x)}
             return _com_aviso(contexto(evento, "\n\n".join(partes)) if partes else None, aviso), mover
         except Exception:  # claimed but nothing will be printed: give it back, fail open
             if mover:

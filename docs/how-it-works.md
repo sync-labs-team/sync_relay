@@ -35,6 +35,7 @@ Delivery rules:
 - Codex: the newest handoff for the same directory, including those written by Claude Code.
 - A handoff older than 30 minutes is ignored. Each file is taken once (renamed to `*.usada.md`). If an error happens after a session took a file and before the text is printed, the file is renamed back and the marker is put back.
 - The context a session start receives is at most 9,000 characters. The handoff goes in first and is never cut for anything else; the delegation table gets what is left.
+- The handoff must have three sections with fixed titles (`## Current state`, `## Pending`, `## Next steps`; in pt-BR `## Estado atual`, `## Pendências`, `## Próximos passos`; in es `## Estado actual`, `## Pendientes`, `## Próximos pasos`). The session start that consumes a handoff (and only that one) shows the user a recap of at most 12 lines: 1 to 2 lines of the current state, up to 5 next steps and up to 3 pending items. A handoff without the sections, or an unreadable one, shows no recap. What goes into the model's context does not change.
 
 File names are `<readable part>-<h8>`, plus `-<first 8 characters of the session id>` on Claude Code. The readable part is the working directory in lowercase with every run of other characters turned into `-`, the last 60 characters. `h8` is the FNV-1a 32-bit hash of the UTF-8 bytes of the directory, so `my_app`, `my-app` and `My App` get different files.
 

@@ -34,7 +34,7 @@ CHAVES = ["reminder", "denied", "routing_header", "decision_menu", "decision_men
           "tier_plan", "handoff_request", "handoff_injected", "handoff_summary_request", "handoff_summary_title",
           "handoff_summary_fallback", "stop_warning", "report_too_long", "detect_failed",
           "handoff_dir_unusable", "routing_cut", "mode_off", "mode_remind", "mode_on", "repo_released", "alias_warn", "sub_wait", "long_command", "mode_ack", "mode_failed", "lock_hint", "pattern_ignored",
-          "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
+          "recap_prefix", "recap_todo", "recap_pending", "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
 
 spec = importlib.util.spec_from_file_location("relay", SCRIPT)
 relay = importlib.util.module_from_spec(spec)
@@ -1312,6 +1312,74 @@ class Juncao(Limpo):
                 mock.patch.object(sys, "stdout", Quebrado()), mock.patch.object(sys, "argv", ["x", "claude"]):
             relay.main()
         self.assertEqual(arq.read_text("utf-8"), "keep me")
+
+
+class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows a short recap (state, to do, pending)
+    escreve = Passagem.escreve
+    TITULOS = {
+        "en": ("## Current state", "## Pending", "## Next steps", "Recap: ", "To do:", "Pending:"),
+        "pt-BR": ("## Estado atual", "## Pend\u00eancias", "## Pr\u00f3ximos passos", "Recap: ", "A fazer:", "Pend\u00eancias:"),
+        "es": ("## Estado actual", "## Pendientes", "## Pr\u00f3ximos pasos", "Resumen: ", "Por hacer:", "Pendientes:"),
+    }
+    OFF = {"SYNC_RELAY_MODE": "off"}  # lock off: the systemMessage is only the summary/recap, no lock hint
+
+    def corpo(self, lang, estado, pend, prox):
+        est, pen, nxt = self.TITULOS[lang][:3]
+        return "\n\n".join(["# Handoff", est + "\n" + estado, pen + "\n" + pend, nxt + "\n" + prox, "## Notes\nignored"])
+
+    def msg(self, cli, lang, texto, env=None):
+        self.escreve(texto)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = rodar(cli, {**SS, "transcript_path": rollout(tmp, "codex-tui")}, {**CLI, "SYNC_RELAY_LANG": lang, **(env or {})})
+        return (out or {}).get("systemMessage", "")
+
+    def test_recap_nos_tres_idiomas_e_nos_dois_clis(self):
+        for lang, (_, _, _, pref, todo, pend) in self.TITULOS.items():
+            for cli in ("claude", "codex"):
+                with self.subTest(lang=lang, cli=cli):
+                    m = self.msg(cli, lang, self.corpo(lang, "Migrating the billing job.\nBlocked on staging access.",
+                                                       "- sign-off pending\n- 2nd item", "1. run the smoke test\n2. open the PR"))
+                    self.assertIn(pref + "Migrating the billing job.", m)
+                    self.assertIn("Blocked on staging access.", m)
+                    self.assertIn(todo + "\n- run the smoke test\n- open the PR", m)
+                    self.assertIn(pend + "\n- sign-off pending\n- 2nd item", m)
+                    self.assertNotIn("ignored", m)
+
+    def test_limites_de_itens_e_de_linhas(self):
+        est = "\n".join("state %d" % i for i in range(6))
+        pen = "\n".join("- p%d" % i for i in range(9))
+        prox = "\n".join("%d. n%d" % (i, i) for i in range(1, 10))
+        m = self.msg("claude", "en", self.corpo("en", est, pen, prox), self.OFF)
+        self.assertEqual(m.splitlines(), ["Recap: state 0", "state 1", "To do:"] + ["- n%d" % i for i in range(1, 6)] + ["Pending:", "- p0", "- p1", "- p2"])
+        self.assertLessEqual(len(m.splitlines()), 12)
+
+    def test_secao_ausente_ou_vazia_e_omitida_e_sem_secoes_nao_ha_recap(self):
+        m = self.msg("claude", "en", "# Handoff\n## Current state\nDoing X\n\n## Next steps\n- do Y\n", self.OFF)
+        self.assertEqual(m, "Recap: Doing X\nTo do:\n- do Y")  # no Pending section: no Pending line
+        m = self.msg("claude", "en", self.corpo("en", "Doing X", "\n", "- do Y"), self.OFF)
+        self.assertNotIn("Pending:", m)  # empty list
+        self.assertIn("To do:", m)
+        for texto in ("plain handoff without sections", "## Notes\nx", "## Current state\n\n## Pending\n\n## Next steps\n"):
+            self.assertNotIn("Recap", self.msg("claude", "en", texto, self.OFF), texto)
+
+    def test_so_a_passagem_tem_recap_e_arquivo_ilegivel_nao_quebra(self):
+        self.assertNotIn("Recap", (rodar("claude", SS, CLI) or {}).get("systemMessage", ""))  # normal start, no handoff
+        self.assertIn("Recap", self.msg("claude", "en", self.corpo("en", "Doing X", "- a", "- b")))  # handoff, lock on too
+        p = self.escreve("")
+        p.write_bytes(b"## Current state\n\xff\xfe\x00bad\n## Next steps\n- a\n")
+        self.assertNotIn("\ufffd", (rodar("claude", SS, CLI) or {}).get("systemMessage", ""))  # no crash (rodar asserts exit 0)
+
+    def test_recap_nao_mostra_controle_de_terminal(self):
+        m = self.msg("claude", "en", self.corpo("en", "\x1b[31mred", "- ok", "- left\u202eright"), self.OFF)
+        self.assertNotIn("\x1b", m)
+        self.assertNotIn("\u202e", m)
+
+    def test_pedido_exige_as_tres_secoes(self):
+        for lang, (est, pen, nxt, *_) in self.TITULOS.items():
+            pedido = {"en": EN, "pt-BR": PT, "es": ES}[lang]["handoff_request"]
+            for t in (est, pen, nxt):
+                with self.subTest(lang=lang, titulo=t):
+                    self.assertIn(t, pedido)
 
 
 class EscritaDaPassagem(Limpo):
