@@ -1478,9 +1478,8 @@ async function limparTelasAlheias($: Engine, arq: string, chave: string, id: str
     const sep = arq[i]
     const agora = await $.clock.now()
     const proprios = [`_tela-${chave}-${id}.json`, `_tela-${chave}-${id}.json.lido`]
-    for (const e of (await $.fs.list(pasta)) as unknown as Array<string | { name?: string }>) {
-      const nome = typeof e === 'string' ? e : e?.name
-      if (typeof nome !== 'string' || !nome.startsWith(`_tela-${chave}-`) || proprios.includes(nome)) continue
+    for (const { name: nome } of await $.fs.list(pasta)) {
+      if (!nome.startsWith(`_tela-${chave}-`) || proprios.includes(nome)) continue
       const caminho = `${pasta}${sep}${nome}`
       try {
         let em = (await $.fs.stat(caminho)).mtimeMs

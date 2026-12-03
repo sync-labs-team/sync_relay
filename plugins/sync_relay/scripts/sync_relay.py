@@ -1761,6 +1761,7 @@ def _resumo_tela(v, n=MAX_RESUMO_TELA):
     v = re.sub(r"(#[0-9]+) ", "\\1\u00a0", v)
     if _u16(v) <= n:
         return v
+    # a "#N"+NBSP+word unit longer than the limit, alone, gets the hard cut: the number stays, the word is dropped (decided, not a defect)
     c = _cortar(v, n - 1)
     if v[len(c):len(c) + 1] != " ":
         c = c.rpartition(" ")[0] or _recuar_grupo(v, c)  # an ordinary space only: the NBSP after "#N" is not a cut point

@@ -1500,7 +1500,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         r = relay._resumo_tela("x" * 270 + " #5 tail words here")  # the cut is the ordinary space after "tail", never the NBSP
         self.assertEqual(r, "x" * 270 + " #5 tail…")
 
-    def test_resumo_unidade_numero_nbsp_palavra_e_indivisivel(self):  # laudo8 D1
+    def test_unidade_nbsp_maior_que_o_limite_usa_corte_duro(self):  # laudo8 D1
         r = relay._resumo_tela("#" + "5" * 277 + " tail")  # the unit (283 units) cannot fit and nothing precedes it: hard cut, no dangling NBSP
         self.assertEqual(r, "#" + "5" * 277 + "…")
         r = relay._resumo_tela("x" * 273 + " #5 tail rest")  # the unit crosses the limit: cut before it, at the ordinary space
