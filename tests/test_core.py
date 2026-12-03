@@ -1745,13 +1745,13 @@ class RecapSemPassagem(Limpo):
             self.assertIn("#1 open one", m)
             self.assertNotIn("Last request", m)
             self.assertNotIn("Last reply", m)
-        with self.subTest("b: tool result larger than the window, short answer"):
+        with self.subTest("b: tool result larger than the window, short answer: no false (partial)"):
             ferr = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": grande}]}}
             self.fim(self.sessao([self.u("fix X"), self.a("old"), ferr, self.a("short reply")], tarefas))
             m = self.tela(self.inicio())
             self.assertIn("#1 open one", m)
             self.assertNotIn("short reply", m)
-            self.assertIn("(partial)", m)
+            self.assertNotIn("(partial)", m)  # the request fell out of the window, but the tasks come from their folder and are all on screen
         with self.subTest("c: 250 task files"):
             from unittest import mock  # in-process with a long deadline: 200 file reads can take >0.9 s on a slow disk
             tp = self.sessao([self.u("fix X")], [self.tarefa(i, "t%d" % i, "completed") for i in range(1, 251)])

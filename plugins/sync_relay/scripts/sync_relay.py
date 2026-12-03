@@ -1905,7 +1905,8 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
                 pass
         abertas = sorted((x for x in tarefas if x[1] != "completed"), key=lambda x: (x[1] != "in_progress", x[0]))
         feitas = len(tarefas) - len(abertas)
-        parcial = (cortado and (pedido is None or resposta is None)) or parciais
+        # the tasks come from the task folder, not the transcript: a request that fell out of the window only counts as lost when it is shown (no tasks)
+        parcial = (cortado and (resposta is None or (pedido is None and not tarefas))) or parciais
 
         def linha(v):
             return _linha_visivel(" ".join(v.split()))
