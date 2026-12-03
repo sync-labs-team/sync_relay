@@ -312,21 +312,37 @@ def idioma_do_claude(cli, cwd, env, home):
     return None
 
 
-def escolher_lang(cfg_lang, env, getlocale=locale.getlocale, claude=None):
-    """env SYNC_RELAY_LANG, then config `lang` (unknown or auto: skipped), then Claude Code's `language` (raw string), then the system."""
+def _locale_do_sistema(getlocale, nt):
+    try:
+        loc = (getlocale()[0] or "")
+    except (ValueError, TypeError):
+        loc = ""
+    if not loc and nt:  # getlocale came back empty: ask Windows directly, no subprocess
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(85)
+            if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85):
+                loc = buf.value
+        except Exception:
+            loc = ""
+    return lang_livre(loc.lower())
+
+
+def escolher_lang(cfg_lang, env, getlocale=locale.getlocale, claude=None, nt=None):
+    """env SYNC_RELAY_LANG, then config `lang` (unknown or auto: skipped), then Claude Code's `language` (raw string), then the machine:
+    on Windows the system locale first (LANG there is usually the Git Bash/MSYS one), then LC_ALL/LC_MESSAGES/LANG; elsewhere the reverse."""
+    nt = os.name == "nt" if nt is None else nt
     for v in (env.get("SYNC_RELAY_LANG"), cfg_lang):
         if lang_conhecido(v):
             return lang_conhecido(v)
     if lang_livre(claude):  # an unknown name: the system decides
         return lang_livre(claude)
+    if nt and _locale_do_sistema(getlocale, nt):
+        return _locale_do_sistema(getlocale, nt)
     for k in ("LC_ALL", "LC_MESSAGES", "LANG"):  # POSIX precedence; the first one set wins
         if env.get(k):
             return lang_livre(env[k]) or "en"
-    try:
-        loc = (getlocale()[0] or "").lower()  # Windows: no LANG, the locale module knows
-    except (ValueError, TypeError):
-        loc = ""
-    return lang_livre(loc) or "en"
+    return _locale_do_sistema(getlocale, False) or "en"
 
 
 def _carregar(nome):

@@ -28,7 +28,8 @@ def CMD_LEARN(t):  # the answer to `relay learn` is labeled as the command's own
     return t.replace("sync_relay: ", "sync_relay learn: ", 1)
 
 
-CMD = ("import os,runpy;runpy.run_path(os.path.join(os.environ['CLAUDE_PLUGIN_ROOT'],'scripts',"
+# the machine's own locale must not leak into the scenarios (LANG in the env is what they set): no getlocale, no Windows locale
+CMD = ("import os,runpy,locale,ctypes;locale.getlocale=lambda *a:(None,None);ctypes.windll=None;runpy.run_path(os.path.join(os.environ['CLAUDE_PLUGIN_ROOT'],'scripts',"
        "'sync_relay.py'),run_name='__main__')")
 CHAVES = ["reminder", "denied", "routing_header", "decision_menu", "decision_menu_codex", "tier_lookup", "tier_judgment", "tier_build", "tier_hard",
           "tier_plan", "handoff_request", "handoff_injected", "handoff_summary_request", "handoff_summary_title",
@@ -45,6 +46,8 @@ SB = Path(tempfile.mkdtemp(prefix="relay-test-"))
 HD = SB / "handoffs"
 SBENV = {"HOME": str(SB), "USERPROFILE": str(SB), "LOCALAPPDATA": str(SB / "local"), "APPDATA": str(SB / "roaming"),
          "XDG_CONFIG_HOME": str(SB / "xdgc"), "XDG_STATE_HOME": str(SB / "xdgs")}
+_escolher_lang = relay.escolher_lang  # in-process scenarios run as POSIX (LANG decides), whatever the machine; IdiomaAuto passes nt itself
+relay.escolher_lang = lambda *a, **k: _escolher_lang(*a, **{"nt": False, **k})
 BASE_CFG = {"handoff_dir": str(HD)}
 PADRAO = Path(relay.handoff_dir({}, SBENV, str(SB), os.name == "nt"))  # the plugin's own folder: the only one cleaned
 SA = relay.slug("C:\\Proj\\A")  # handoff name base of the cwds the tests use
@@ -494,8 +497,8 @@ class Idioma(Limpo):  # scenario 5
         f = relay.escolher_lang
         self.assertEqual(f("auto", {}, lambda: ("pt_BR", "cp1252")), "pt-BR")
         self.assertEqual(f("auto", {}, lambda: ("en_US", "cp1252")), "en")
-        self.assertEqual(f("auto", {}, lambda: (None, None)), "en")
-        self.assertEqual(f("auto", {"LANG": "C"}, lambda: ("pt_BR", "x")), "en")
+        self.assertEqual(f("auto", {}, lambda: (None, None), nt=False), "en")
+        self.assertEqual(f("auto", {"LANG": "C"}, lambda: ("pt_BR", "x"), nt=False), "en")
         self.assertEqual(f("pt", {}, lambda: (None, None)), "pt-BR")
         self.assertEqual(f("de", {"LANG": "pt_BR"}, lambda: (None, None)), "pt-BR")  # unknown value: same as auto
 
@@ -3511,9 +3514,19 @@ class IdiomaAuto(unittest.TestCase):  # `lang` auto is the default; the cases of
         self.assertEqual(relay.escolher_lang("auto", {"LANG": "pt_BR.UTF-8"}, lambda: (None, None)), "pt-BR")
         self.assertEqual(relay.escolher_lang("auto", {}, lambda: ("Portuguese_Brazil", "cp1252")), "pt-BR")
 
+    def test_windows_prefere_o_locale_do_sistema(self):
+        f = relay.escolher_lang
+        self.assertEqual(f("auto", {"LANG": "en_US.UTF-8"}, lambda: ("pt_BR", "cp1252"), nt=True), "pt-BR")  # Git Bash LANG loses
+        self.assertEqual(f("auto", {"LANG": "pt_BR.UTF-8"}, lambda: (None, None), nt=True), "pt-BR")  # empty getlocale: falls to LANG
+
+    def test_posix_prefere_lang(self):
+        f = relay.escolher_lang
+        self.assertEqual(f("auto", {"LANG": "pt_BR.UTF-8"}, lambda: ("en_US", "x"), nt=False), "pt-BR")
+        self.assertEqual(f("auto", {"LANG": "en_US.UTF-8"}, lambda: ("pt_BR", "x"), nt=False), "en")
+
     def test_tudo_ausente_da_en(self):
-        self.assertEqual(relay.escolher_lang(None, {}, lambda: (None, None)), "en")
-        self.assertEqual(relay.escolher_lang("auto", {}, lambda: (_ for _ in ()).throw(ValueError())), "en")
+        self.assertEqual(relay.escolher_lang(None, {}, lambda: (None, None), nt=False), "en")
+        self.assertEqual(relay.escolher_lang("auto", {}, lambda: (_ for _ in ()).throw(ValueError()), nt=False), "en")
 
 
 class LogDoClear(RecapSemPassagem):
