@@ -1710,7 +1710,7 @@ def recap_da_passagem(texto, t):
             c = RECAP_CERCA.match(linha)
             if cerca:  # inside a fenced code block: nothing is a title or an item
                 # CommonMark: the closing fence is the same character, at least as long, with nothing but spaces after it
-                if c and c[1][0] == cerca[0] and len(c[1]) >= len(cerca) and not c[2].strip():
+                if c and c[1][0] == cerca[0] and len(c[1]) >= len(cerca) and not c[2].strip(" \t"):  # markdown spaces only, not NBSP
                     cerca = None
                 continue
             if c and not (c[1][0] == "`" and "`" in c[2]):  # a backtick info string holds no backtick: that is inline code

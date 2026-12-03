@@ -1384,6 +1384,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
             ("til com info string nao fecha", "## Notes\n~~~\n~~~sh\n## Current state\nFake\n"),
             ("cerca mais longa nao fecha com mais curta", "## Notes\n````\n```\n## Current state\nFake\n"),
             ("outro caractere nao fecha", "## Notes\n```\n~~~\n## Current state\nFake\n"),
+            ("espaco Unicode depois da cerca nao fecha", "```markdown\n``` \n## Current state\nFake\n```"),
         ):
             with self.subTest(nome):
                 self.assertNotIn("Recap", self.msg("claude", "en", texto, self.OFF))
