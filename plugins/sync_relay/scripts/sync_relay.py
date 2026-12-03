@@ -114,7 +114,7 @@ VIDA_ARQUIVO = 7 * 86400
 NOME_DO_PLUGIN = re.compile(r"[a-z0-9-]+(\.usada)?\.md")  # only in the default folder
 # underscore files: the plugin's own, cleaned in ANY folder (a configured one may hold the user's notes, never these)
 NOME_SUBLINHADO = re.compile(r"_req-[0-9]+\.txt|_detect-[^/\\]+\.flag|_stop-[A-Za-z0-9]+\.flag|_trace-[0-9a-f]{8}\.md"
-                             r"|_modo-[ps][A-Za-z0-9]+\.txt|_repo-[ps][A-Za-z0-9]+-[0-9a-f]{8}\.flag|_alias-[ps][A-Za-z0-9]+\.flag|_sub-[A-Za-z0-9_-]{1,64}\.n|_clear-p[0-9]{1,10}\.json(?:\.[0-9]{1,10}\.tmp)?")
+                             r"|_modo-[ps][A-Za-z0-9]+\.txt|_repo-[ps][A-Za-z0-9]+-[0-9a-f]{8}\.flag|_alias-[ps][A-Za-z0-9]+\.flag|_sub-[A-Za-z0-9_-]{1,64}\.n|_(?:clear|tela)-p[0-9]{1,10}\.json(?:\.[0-9]{1,10}\.tmp)?")
 ALIAS_ANTIGOS = ("MODE", "LANG", "CONFIG")  # SYNCLABS_RELAY_<X> worked before 0.2.0; out in 0.4.0
 MODOS_SESSAO = {"off": "off", "remind": "remind", "on": "enforce"}  # what the user types -> what is stored
 MAX_BLOCOS_SUB = 2  # a subagent is held at most this many times for a background task
@@ -2043,6 +2043,17 @@ def recap_guardado(chave, env, home, nt, ler=True):
         return None
 
 
+def gravar_tela(chave, env, home, nt, tela):
+    """Screen copy of the /clear recap for the mod: Claude Code 2.1.333+ draws the SessionStart(clear) systemMessage only under ctrl+o,
+    so the band (hooks/register.tsx) reads `_tela-p<PID>.json` in the state folder, shows it above the prompt and deletes it. Never raises."""
+    try:
+        base = base_aprendizado(env, home, nt)
+        if (chave or "").startswith("p") and pasta_segura(base, True) is not None:
+            salvar_estado(base, "_tela-%s.json" % chave, {"v": 1, "ts": time.time(), "tela": tela})
+    except Exception:
+        pass
+
+
 def _lista_vazia(sid, env, home):
     """True when the task folder of the new session has no task file (a loaded list means the tasks are already there).
     A folder with more than MAX_ENTRADAS entries is not scanned further: unknown counts as not empty."""
@@ -2239,6 +2250,8 @@ def processar(d, cli, env, home, nt):
                 if resumo:  # one line: the Remote Control app prefixes each line
                     resumo = t("handoff_summary_title") + ": " + " · ".join(re.sub(r"^\s*[-*]\s+", "", x).strip() for x in resumo.splitlines() if x.strip())
                 aviso = {**(aviso or {}), "systemMessage": "\n".join(x for x in (resumo, recap, (aviso or {}).get("systemMessage")) if x)}
+                if cli == "claude" and d.get("source") == "clear":
+                    gravar_tela(chave, env, home, nt, aviso["systemMessage"])
             return _com_aviso(contexto(evento, "\n\n".join(partes)) if partes else None, aviso), mover
         except Exception as e:  # claimed but nothing will be printed: give it back, fail open
             if cli == "claude" and d.get("source") == "clear":

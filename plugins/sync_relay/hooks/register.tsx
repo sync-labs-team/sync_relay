@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface as Engine, Register, Timer } from 'claude-code'
+import type { EngineInterface as Engine, Register, RenderElement, Timer } from 'claude-code'
 
 import type { PassagemFase } from '../types'
 
@@ -23,6 +23,9 @@ const restante = atom({ plugin: 'sync-relay', key: 'restante' } as const, 0)
 const demorou = atom({ plugin: 'sync-relay', key: 'demorou' } as const, false)
 // O $.state e por sessao (id): depois do /clear a sessao nova nasce com os padroes. Ate o iniciar() dela, nada e desenhado.
 const carregado = atom({ plugin: 'sync-relay', key: 'carregado' } as const, false)
+// Recap do /clear para a tela: o Claude Code 2.1.333+ so desenha o systemMessage do SessionStart(clear) no ctrl+o (laudo 03/12/2026).
+// O nucleo grava uma copia em <estado>/_tela-p<PID>.json; a faixa a mostra acima do prompt ate a proxima mensagem da pessoa.
+const recapTela = atom({ plugin: 'sync-relay', key: 'recap' } as const, null as string | null)
 
 // D of the switch rule (tokens above the session baseline, capped at 80% of the way to compaction: see pontoDeTroca).
 // Precedence (tests/vectors/paths.json, adaptive_cases): SYNC_RELAY_THRESHOLD (one session) > config `threshold_tokens`
@@ -216,6 +219,26 @@ export function defaultHandoffDir(windows: boolean, env: Env, home: string | nul
 export function arquivoAprendido(windows: boolean, env: Env, home: string | null): string | null {
   const pasta = defaultHandoffDir(windows, env, home)
   return pasta === null ? null : pasta.replace(/[\\/]handoffs$/, windows ? '\\learned.json' : '/learned.json')
+}
+
+/** The core's screen copy of the /clear recap (gravar_tela in the core): beside learned.json, `_tela-<key>.json`. */
+export function arquivoTela(windows: boolean, env: Env, home: string | null, chave: string): string | null {
+  return arquivoAprendido(windows, env, home)?.replace(/learned\.json$/, `_tela-${chave}.json`) ?? null
+}
+
+/**
+ * The recap lines of the core's screen copy, or null: not JSON, another version, written before this /clear (`desde`, ms;
+ * a copy the band never read must not show at a later /clear) or no text. Control characters other than the line break are dropped.
+ */
+export function textoDoRecap(bruto: string, desde: number): string | null {
+  try {
+    const e = JSON.parse(bruto) as { v?: unknown; ts?: unknown; tela?: unknown } | null
+    if (e?.v !== 1 || typeof e.ts !== 'number' || e.ts * 1000 < desde - 2000 || typeof e.tela !== 'string') return null
+    const tela = e.tela.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '').slice(0, 4000).split('\n').slice(0, 12).join('\n').trim()
+    return tela === '' ? null : tela
+  } catch {
+    return null
+  }
 }
 
 export type Aprendido = { d: number; n: number; fonte?: string; xpost?: number; nx?: number; xr?: number }
@@ -1416,6 +1439,39 @@ async function carregar($: Engine, via: Via): Promise<void> {
   }
 }
 
+// /clear em curso: quando o session.end rodou (ms) e a geracao da busca do recap (a mensagem da pessoa e o /clear seguinte a encerram).
+let limpouEm = 0
+let recapGeracao = 0
+const RECAP_PASSO_MS = 200
+const RECAP_TENTATIVAS = 50 // ~10 s: o SessionStart(clear) do nucleo pode terminar depois do timer do id novo
+
+/** Le a copia do recap que o nucleo grava no SessionStart(clear), mostra na faixa e apaga o arquivo. Nunca lanca. */
+function buscarRecap($: Engine, desde: number, gen: number, tentativa = 0): void {
+  $.clock.after(RECAP_PASSO_MS, async () => {
+    if (gen !== recapGeracao) return
+    try {
+      const [amb, chave] = await Promise.all([ambiente($), chaveSessao($)])
+      const home = amb.home === null ? null : amb.windows ? amb.home.replaceAll('/', '\\') : amb.home
+      const arq = chave?.startsWith('p') ? arquivoTela(amb.windows, amb.env, home, chave) : null
+      if (arq === null) return
+      let bruto: string
+      try {
+        bruto = String(await $.fs.read(arq))
+      } catch {
+        if (tentativa < RECAP_TENTATIVAS) buscarRecap($, desde, gen, tentativa + 1) // ainda nao gravado (ou sem recap)
+        return
+      }
+      await $.fs.remove(arq).catch(() => undefined)
+      const tela = textoDoRecap(bruto, desde)
+      if (tela === null || gen !== recapGeracao) return
+      await update($, recapTela, () => tela)
+      rastro($, `recap na faixa (${tela.split('\n').length} linhas)`)
+    } catch {
+      // sem recap na tela; o systemMessage segue no ctrl+o
+    }
+  })
+}
+
 /**
  * Depois do /clear (motor 2.1.329, provado 20/11/2026): o session.end inteiro roda com o id antigo e o que ele grava no $.state
  * fica na sessao antiga; nao ha session.start. Um timer ja roda com o id novo (~80 ms): espera o id mudar (ate ~2 s) e carrega.
@@ -1426,6 +1482,7 @@ function recarregar($: Engine, antigo: string, tentativa = 0): void {
       const id = await $.session.id().catch(() => antigo)
       if (id === antigo && tentativa < 100) return recarregar($, antigo, tentativa + 1)
       await carregar($, 'clear-timer')
+      buscarRecap($, limpouEm, recapGeracao)
       if (toastAbertaPendente) {
         toastAbertaPendente = false
         $.ui.toast(tx('opened'), { timeoutMs: TOAST_ABERTA_MS }) // the 4 s default vanished before it could be read (proof 22/11/2026)
@@ -1475,6 +1532,10 @@ export const register: Register = on => {
   // Only the person's message (origin composer) cancels; the band's own "relay" does not pass through this hook.
   // The band never adds context: the core SessionStart hook delivers the handoff to the new session.
   on('prompt.submit', async ($, e, next) => {
+    if (e.origin.kind === 'composer') {
+      recapGeracao += 1 // a busca que ainda espera o arquivo nao mostra mais nada
+      if (await read($, recapTela)) await update($, recapTela, () => null)
+    }
     const f = await read($, fase)
     // "relay" typed: the message itself carries the instructions (core hook), so this only marks the start.
     if (e.origin.kind === 'composer' && !e.command && e.text.trim().toLowerCase().replace(/^\//, '') === 'relay') {
@@ -1563,6 +1624,8 @@ export const register: Register = on => {
       // Passagem DESTA sessao (arquivo com o id dela) gravada depois do pedido: so decide o toast. Quem entrega e o
       // gancho SessionStart do nucleo na sessao nova (ele renomeia o arquivo; por isso a conferencia vem antes do next).
       const [{ arq, id: antes }, agora, f, eraInterativa] = await Promise.all([contexto($), $.clock.now(), read($, fase), read($, interativo)])
+      limpouEm = agora
+      recapGeracao += 1
       // O estado da sessao nova nasce vazio: o modulo leva o interativo desta (um hot reload o deixara em false).
       interativoModulo ||= eraInterativa
       const veioDaPassagem =
@@ -1652,9 +1715,20 @@ export const register: Register = on => {
       )
     }
     if (n === null || pi === null || !deveAvisar(n, pi, a, f, lim, comp?.c ?? null)) {
+      // Recap do /clear: so existe entre o /clear e a primeira mensagem, com a faixa ociosa. O celular ja recebe o systemMessage.
+      const recap = e.surface === 'mobile' ? null : await read($, recapTela)
+      const comRecap = (corpo: RenderElement): RenderElement =>
+        !recap ? corpo : (
+          <Box flexDirection="column">
+            {recap.split('\n').map((l, i) => (
+              <Text key={`recap${i}`}>{l}</Text>
+            ))}
+            {corpo}
+          </Box>
+        )
       if (!visto) {
         const resto = await next(e)
-        return (
+        return comRecap(
           <Box flexDirection="column">
             <Text color="cyan">{tx('intro')}</Text>
             <Text>{tx('introHow')}</Text>
@@ -1666,17 +1740,17 @@ export const register: Register = on => {
               <Button key="alternar" label={ligado ? tx('turnAutoOff') : tx('turnAutoOn')} onPress={() => void apresentar($, true)} />
             </Box>
             {resto}
-          </Box>
+          </Box>,
         )
       }
       // Sem faixa: so o interruptor do auto, sempre visivel. O que vier depois na cadeia (next) segue na mesma linha.
       const resto = await next(e)
-      if (!botaoVisivel) return resto
-      return (
+      if (!botaoVisivel) return comRecap(resto)
+      return comRecap(
         <Box>
           <Button key="auto" label={`relay auto: ${tx(ligado ? 'on' : 'off')}`} onPress={() => void alternarAuto($, 'botao')} />
           {resto}
-        </Box>
+        </Box>,
       )
     }
 

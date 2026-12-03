@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { MSG, aprendidoPrecisaRefazer, arquivoAprendido, compactacao, CONTAGEM_S, configFile, defaultHandoffDir, deveAvisar, escolherLimiar, janela1m, LIMIAR_ACIMA, limiarAprendido, nomeArquivo, parseConfig, pontoDeTroca, resolveLang, slug, TETO_ESCRITA_MS } from './hooks/register'
+import { MSG, aprendidoPrecisaRefazer, arquivoAprendido, arquivoTela, textoDoRecap, compactacao, CONTAGEM_S, configFile, defaultHandoffDir, deveAvisar, escolherLimiar, janela1m, LIMIAR_ACIMA, limiarAprendido, nomeArquivo, parseConfig, pontoDeTroca, resolveLang, slug, TETO_ESCRITA_MS } from './hooks/register'
 
 // Existing assertions use the pt-BR wording: pin the language (the test host locale is not stable).
 const pt = (on: any) => on('env.get', (_: any, e: any) => ({ value: e.name === 'SYNC_RELAY_LANG' ? 'pt-BR' : undefined }))
@@ -1863,6 +1863,8 @@ toastMs: (number | undefined)[]
   idFalha: { v: boolean }
   storeFalha: { v: boolean } // $.store.get lanca (store ilegivel)
   forcados: Map<string, unknown> // $.state.get devolve este valor ate o mod escrever a chave (sessao que ja tinha estado)
+  tela: { v: string | null } // _tela-p<PID>.json, a copia do recap que o nucleo grava no SessionStart(clear) (null: ainda nao existe)
+  removidos: string[] // caminhos de fs.remove
 }
 
 /** Sessao de teste: relogio e store falsos; prompt e /clear so sao anotados, nada sai da maquina. */
@@ -1893,6 +1895,8 @@ async function auto(
   const c: Ctx = {
     storeFalha,
     forcados: new Map(),
+    tela: { v: null },
+    removidos: [],
     mem,
     relogio,
     enviados: [],
@@ -1968,6 +1972,10 @@ toastMs: [],
       if (!c.escritas.has(caminho)) throw new Error('nao existe')
       return { value: c.escritas.get(caminho) }
     }
+    if (caminho.includes('_tela-')) {
+      if (c.tela.v === null) throw new Error('nao existe')
+      return { value: c.tela.v }
+    }
     if (caminho.endsWith('/learned.json')) {
       if (c.aprendido.v === null) throw new Error('nao existe')
       return { value: c.aprendido.v }
@@ -1979,6 +1987,11 @@ toastMs: [],
     return { value: c.sid.v }
   })
   on('fs.stat', () => ({ value: { mtimeMs: (globalThis as any).MT ?? 1e12, size: 1 } }))
+  on('fs.remove', (_: any, e: any) => {
+    c.removidos.push(caminhoWindowsNoMock(String(e.path)))
+    c.tela.v = null
+    return { value: undefined }
+  })
   on('command.register', () => ({ value: undefined }))
   on('state.get', (_: any, e: any, next: any) =>
     c.zerados.has(e.key)
@@ -2033,7 +2046,7 @@ const reiniciar = ($: any) => $.session.start({ cwd: '/', surface: 'terminal', i
 // /clear como no motor real (provado em claude -p 2.1.329, 20/11/2026): o session.end inteiro, inclusive depois do next(e),
 // roda com o id ANTIGO e o que ele grava no $.state fica na sessao antiga; so depois da cadeia o id troca e o $.state da
 // sessao nova nasce vazio, sem session.start.
-const ESTADO = ['tokens', 'piso', 'adiado', 'fase', 'auto', 'apresentado', 'interativo', 'restante', 'demorou', 'limiar', 'botao', 'compact', 'carregado']
+const ESTADO = ['tokens', 'piso', 'adiado', 'fase', 'auto', 'apresentado', 'interativo', 'restante', 'demorou', 'limiar', 'botao', 'compact', 'carregado', 'recap']
 const clearReal = async ($: any, c: Ctx, novo = 'cccc3333-0000-0000-0000-000000000000') => {
   await $.session.end({ reason: 'clear' } as never)
   c.sid.v = novo
@@ -4516,4 +4529,48 @@ test('R5: "adaptive": false has no learned point to hide, so no warning and no "
   } finally {
     ;(globalThis as any).TXT = antes
   }
+})
+
+// ---------- recap do /clear na faixa (Claude Code 2.1.333+ so desenha o systemMessage do SessionStart(clear) no ctrl+o) ----------
+const RECAP = '↻ Sessão anterior (sem passagem) · 1 concluída · 1 aberta\n#2 Atualizar documentacao do modulo\n🔒 relay ligado (não é sandbox)'
+const copia = (c: Ctx, tela = RECAP, atraso = 0) => JSON.stringify({ v: 1, ts: (c.relogio.now() + atraso) / 1000, tela })
+
+test('recap do /clear: a faixa mostra a copia do nucleo (nao no celular), apaga o arquivo e some na mensagem da pessoa', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  await clearReal($, c)
+  await c.relogio.advance(1_000) // o SessionStart(clear) do nucleo ainda nao gravou: a faixa espera
+  expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeUndefined()
+  c.tela.v = copia(c)
+  await c.relogio.advance(1_000)
+  for (const linha of RECAP.split('\n')) expect(await olhar($, { type: 'Text', text: linha })).toBeDefined()
+  expect(c.removidos.filter(p => p.endsWith('/sync_relay/_tela-p100.json'))).toHaveLength(1)
+  const cel = await $.ui.mount({ ...FAIXA, surface: 'mobile' })
+  expect(await cel.find({ type: 'Text', text: /Sessão anterior/ })).toBeUndefined() // o celular ja recebe o systemMessage
+  await cel.unmount()
+  await pessoa($, 'continuar')
+  expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeUndefined()
+})
+
+test('recap do /clear: copia de antes deste /clear nao aparece; mensagem antes da copia encerra a espera', async ($, on) => {
+  const c = await auto($, on, { ligado: false })
+  c.tela.v = copia(c, 'VELHO', -60_000) // de um /clear em que o mod nao leu
+  await clearReal($, c)
+  await c.relogio.advance(1_000)
+  expect(await olhar($, { type: 'Text', text: /VELHO/ })).toBeUndefined()
+  expect(c.removidos.some(p => p.includes('_tela-'))).toBe(true) // lida e apagada mesmo assim
+  await clearReal($, c, 'dddd4444-0000-0000-0000-000000000000')
+  await c.relogio.advance(100)
+  await pessoa($, 'oi') // a pessoa ja escreveu: o recap atrasado nao aparece mais
+  c.tela.v = copia(c)
+  await c.relogio.advance(2_000)
+  expect(await olhar($, { type: 'Text', text: /Sessão anterior/ })).toBeUndefined()
+})
+
+test('textoDoRecap e arquivoTela: versao, texto e caracteres de controle; o arquivo fica ao lado do learned.json', () => {
+  expect(textoDoRecap(JSON.stringify({ v: 1, ts: 10, tela: 'a\u001b[31m\nb\u0007' }), 9_000)).toBe('a[31m\nb')
+  expect(textoDoRecap('{"v":2,"ts":10,"tela":"a"}', 0)).toBeNull()
+  expect(textoDoRecap('{"v":1,"ts":10,"tela":"  "}', 0)).toBeNull()
+  expect(textoDoRecap('nao e json', 0)).toBeNull()
+  expect(arquivoTela(true, { LOCALAPPDATA: 'C:\\L' }, null, 'p7')).toBe('C:\\L\\sync_relay\\_tela-p7.json')
+  expect(arquivoTela(false, {}, '/home/a', 'p7')).toBe('/home/a/.local/state/sync_relay/_tela-p7.json')
 })

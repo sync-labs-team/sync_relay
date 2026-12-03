@@ -1365,6 +1365,18 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
                                                              '4 to do · 3 pending · say "continue" to resume', EN["lock_hint"]])
         self.assertTrue(ctx(out).endswith(corpo))  # the model still gets the whole handoff
 
+    def test_copia_da_tela_para_o_mod_so_no_clear(self):  # the startup screen already shows the systemMessage; /clear (2.1.333+) does not
+        tela = PADRAO.parent / "_tela-p42.json"
+        tela.unlink(missing_ok=True)
+        env = {**CLI, "SYNC_RELAY_LANG": "en", "CLAUDE_PID": "42"}
+        self.escreve(self.corpo("en", "Doing X", "- a", "- b"))
+        self.assertIn("Recap", rodar("claude", SS, env)["systemMessage"])
+        self.assertFalse(tela.exists())
+        self.escreve(self.corpo("en", "Doing X", "- a", "- b"))
+        out = rodar("claude", {**SS, "source": "clear"}, env)
+        self.assertEqual(json.loads(tela.read_text("utf-8"))["tela"], out["systemMessage"])
+        tela.unlink()
+
     def test_limites_de_itens_e_de_linhas(self):
         est = "\n".join("state %d" % i for i in range(6))
         pen = "\n".join("- p%d" % i for i in range(9))
@@ -1561,6 +1573,18 @@ class RecapSemPassagem(Limpo):
         self.assertEqual(m.split("🔒")[0].splitlines(), [self.HEAD + " \u00b7 2 done \u00b7 2 open",
                                                                   "#1 Doing one [in progress] \u00b7 #2 Later two"])
         self.assertNotIn("fix X", self.cx(out))  # recap_context is off by default
+
+    def test_01c_copia_da_tela_para_o_mod(self):  # Claude Code 2.1.333+ draws the SessionStart(clear) systemMessage only under ctrl+o
+        tela = self.BASE / "_tela-p42.json"
+        tela.unlink(missing_ok=True)
+        linhas, tarefas = self.basico()
+        out = self.ida_e_volta(linhas, tarefas)
+        e = json.loads(tela.read_text("utf-8"))
+        self.assertEqual(e["tela"], self.tela(out))  # the same lines, the lock notice included
+        self.assertLess(abs(time.time() - e["ts"]), 60)
+        tela.unlink()
+        self.assertEqual(self.tela(self.inicio()), EN["lock_hint"])  # recap already used: only the lock notice, nothing for the mod
+        self.assertFalse(tela.exists())
 
     def test_01b_enxuto(self):  # F: the user sees at most 5 lines and no warning/last reply; the model keeps everything
         linhas = [self.u("fix X"), self.a("Next: step 1 of Y")]
@@ -1849,13 +1873,15 @@ class RecapSemPassagem(Limpo):
 
     def test_22_limpeza_de_7_dias(self):  # F
         self.BASE.mkdir(parents=True, exist_ok=True)
-        velho, novo = self.BASE / "_clear-p99.json", self.BASE / "_clear-p98.json"
-        velho.write_text("{}", "utf-8")
-        novo.write_text("{}", "utf-8")
+        velho, novo, tela = self.BASE / "_clear-p99.json", self.BASE / "_clear-p98.json", self.BASE / "_tela-p99.json"
+        for f in (velho, novo, tela):
+            f.write_text("{}", "utf-8")
         t8 = time.time() - 8 * 86400
         os.utime(velho, (t8, t8))
+        os.utime(tela, (t8, t8))  # the mod's screen copy, left when the mod never ran
         self.inicio("startup")
         self.assertFalse(velho.exists())
+        self.assertFalse(tela.exists())
         self.assertTrue(novo.exists())
 
     def test_23_modo_off_mostra_o_recap(self):  # F
