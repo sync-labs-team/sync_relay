@@ -37,7 +37,7 @@ On Claude Code the technical name is the kebab-case `sync-relay` (id `sync-relay
 - The plugin learns when to switch from local session history and caps that point before auto-compaction when the limit is known. The cost calculation and its assumptions are in [docs/how-it-works.md](docs/how-it-works.md).
 - Hooks cost about 196 ms per call on Windows with the Microsoft Store `python3` shortcut, and about 26 ms of interpreter time with python.org Python.
 - The plugin makes no network calls. It stores handoffs under your user profile and caps them at 9,000 characters. It removes its own handoff files in the default folder after seven days.
-- `/clear` without a handoff (Claude Code): the screen shows 2 lines (the Remote Control app prefixes every line): counts and up to 5 open tasks of the session that ended. `"recap": false` turns it off; `"recap_context": true` also puts it, marked as history, in the new session's context, which sends it to the model provider. Codex has no such recap.
+- `/clear` without a handoff (Claude Code): the screen shows a header with counts and up to 5 open tasks (the Remote Control app prefixes every line) of the session that ended. `"recap": false` turns it off; `"recap_context": true` also puts it, marked as history, in the new session's context, which sends it to the model provider. Codex has no such recap.
 
 ## Quickstart
 

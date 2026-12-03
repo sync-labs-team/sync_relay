@@ -37,7 +37,7 @@ Claude Code acepta `sync_relay` desde un catálogo local. La advertencia del nom
 - El plugin aprende el punto de cambio del historial local y lo limita antes de la compactación automática cuando conoce su umbral. El cálculo de costes y sus supuestos están en [docs/how-it-works.md](docs/how-it-works.md).
 - El hook cuesta unos 196 ms por llamada en Windows con el atajo `python3` de la Microsoft Store, y unos 26 ms de intérprete con el Python de python.org.
 - El plugin no hace llamadas de red. Los relevos quedan en tu perfil de usuario y tienen hasta 9.000 caracteres. El plugin borra sus propios relevos de la carpeta predeterminada después de siete días.
-- `/clear` sin relevo (Claude Code): la pantalla muestra 2 líneas (la app Remote Control pone un prefijo en cada línea): conteos y hasta 5 tareas abiertas de la sesión que terminó. `"recap": false` lo apaga; `"recap_context": true` también lo pone, marcado como historial, en el contexto de la sesión nueva, lo que lo envía al proveedor del modelo. Codex no tiene este recap.
+- `/clear` sin relevo (Claude Code): la pantalla muestra un encabezado con conteos y hasta 5 tareas abiertas (la app Remote Control pone un prefijo en cada línea) de la sesión que terminó. `"recap": false` lo apaga; `"recap_context": true` también lo pone, marcado como historial, en el contexto de la sesión nueva, lo que lo envía al proveedor del modelo. Codex no tiene este recap.
 
 ## Inicio rápido
 
