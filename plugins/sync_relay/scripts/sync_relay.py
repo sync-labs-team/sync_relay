@@ -1916,16 +1916,14 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
         cab = t("recap_previous") + (" " + t("recap_partial") if parcial else "")
         if tarefas:
             cab += " \u00b7 " + ", ".join(([t("recap_done", n=feitas)] if feitas else []) + ([t("recap_open", n=len(abertas))] if abertas else []))
-        corpo = []
-        for i, status, subject, _ in abertas[:3]:
-            v = linha(subject)
-            if v:
-                corpo.append("  \u25b8 #%d %s%s" % (i, curto(v), " [%s]" % t("recap_task_in_progress") if status == "in_progress" else ""))
+        # a title that cannot be shown (control/ZWJ) is skipped before the 3-line cut, so it neither takes a slot nor hides in the +N
+        visiveis = [(i, st, v) for i, st, sub, _ in abertas for v in [linha(sub)] if v]
+        corpo = ["  \u25b8 #%d %s%s" % (i, curto(v), " [%s]" % t("recap_task_in_progress") if st == "in_progress" else "") for i, st, v in visiveis[:3]]
         if not tarefas and pedido and linha(pedido):
             corpo.append("  \u25b8 %s: %s" % (t("recap_last_request"), curto(linha(pedido))))
         if not corpo and not resposta and not tarefas:
             return "vazio"
-        dica = " \u00b7 ".join(([t("recap_more", n=len(abertas) - 3)] if len(abertas) > 3 else []) + ([t("recap_continue")] if cfg["recap_context"] else []))
+        dica = " \u00b7 ".join(([t("recap_more", n=len(visiveis) - 3)] if len(visiveis) > 3 else []) + ([t("recap_continue")] if cfg["recap_context"] else []))
         tela = "\n".join([cab] + corpo + (["  " + dica] if dica else []))
         dados, recriar = "", False
         if cfg["recap_context"]:  # only the data: the "untrusted history" mark is added at the SessionStart that shows it

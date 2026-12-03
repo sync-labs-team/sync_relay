@@ -1564,6 +1564,15 @@ class RecapSemPassagem(Limpo):
         out = self.ida_e_volta(linhas, tarefas)  # recap_context off: nothing for the model to continue from, so no "continue" hint
         self.assertNotIn("continue", self.tela(out))
 
+    def test_01c_titulo_invisivel_nao_rouba_vaga(self):  # F: a title with a ZWJ emoji is not shown, so it must not eat a slot or the +N
+        linhas = [self.u("fix X"), self.a("ok")]
+        tarefas = [self.tarefa(1, "Doing one", "in_progress"), self.tarefa(2, "Family 👨‍👩‍👧")] + [
+            self.tarefa(i, "Open %d" % i) for i in (3, 4, 5)]
+        m = self.tela(self.ida_e_volta(linhas, tarefas)).split("🔒")[0]
+        self.assertEqual(sum("▸ #" in x for x in m.splitlines()), 3)
+        self.assertIn("+1 more", m)  # 4 displayable open tasks, 3 shown
+        self.assertNotIn("+2 more", m)
+
     def test_02_contexto(self):  # F
         linhas, tarefas = self.basico()
         out = self.ida_e_volta(linhas, tarefas, cfg={"recap_context": True})
@@ -2523,6 +2532,9 @@ class ModoDaSessao(Limpo):  # v0.2.1: /relay off | remind | on, typed as a word 
                 self.assertNotIn(chr(10), m)
                 self.assertLessEqual(len(m), 90, m)
             self.assertIn("/relay off", t["lock_hint"])
+        for t, nao, sessao in ((EN, "not a sandbox", "this session"), (PT, "não é sandbox", "nesta sessão"), (ES, "no es sandbox", "esta sesión")):
+            self.assertIn(nao, t["lock_hint"])  # the two security ideas: not a sandbox; /relay off only for this session
+            self.assertIn(sessao, t["lock_hint"])
 
 
 class AliasAntigo(Limpo):  # v0.2.1: SYNCLABS_RELAY_* still work until 0.4.0

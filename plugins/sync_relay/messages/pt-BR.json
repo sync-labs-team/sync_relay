@@ -46,7 +46,7 @@
   "alias_warn": "sync_relay: a(s) variável(is) {names} ainda valem, mas saem na 0.4.0. Use o nome SYNC_RELAY_*.",
   "sub_wait": "{n} tarefa(s) de segundo plano desta sessão ainda rodam (o Claude Code manda para segundo plano todo Bash acima de uns 180 s). Não devolva resultado parcial: espere o aviso de fim e só então envie o relatório final.",
   "long_command": "- comando longo: o Claude Code manda para segundo plano todo Bash acima de ~180 s; espere o aviso de fim e devolva o resultado final, nunca só o parcial.",
-  "lock_hint": "🔒 relay ligado: a principal só orquestra · /relay off desliga",
+  "lock_hint": "🔒 relay ligado (não é sandbox) · /relay off desliga só nesta sessão",
   "pattern_ignored": "⚠ relay: {n} padrão(ões) ignorado(s) (1ª palavra literal)",
   "origin_learned": ", aprendido de {n} sessões",
   "learn_done": "sync_relay: seu ponto de troca é {d}k acima do início da sessão, aprendido de {n} sessões. Medido: os primeiros turnos depois de uma passagem custam {x}k de entrada a mais ({nx} passagens no histórico; 0 passagens quer dizer que ainda não há o que medir, então não entra na conta).",

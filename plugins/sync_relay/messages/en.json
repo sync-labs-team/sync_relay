@@ -46,7 +46,7 @@
   "alias_warn": "sync_relay: the variable(s) {names} still work, but they go away in 0.4.0. Use the SYNC_RELAY_* name instead.",
   "sub_wait": "{n} background task(s) of this session are still running (Claude Code sends every Bash over about 180 s to the background). Do not return a partial result: wait for the end notice and only then send your final report.",
   "long_command": "- long command: Claude Code sends every Bash over ~180 s to the background; wait for the end notice and return the final result, never only a partial one.",
-  "lock_hint": "🔒 relay on: the main session only orchestrates · /relay off disables",
+  "lock_hint": "🔒 relay on (not a sandbox) · /relay off disables for this session only",
   "pattern_ignored": "⚠ relay: {n} pattern(s) ignored (first word must be literal)",
   "origin_learned": ", learned from {n} sessions",
   "learn_done": "sync_relay: your switch point is {d}k above the start of a session, learned from {n} sessions. Measured: the first turns after a handoff cost {x}k extra input tokens ({nx} handoffs in the history; 0 handoffs means none to measure yet, so it is not counted).",

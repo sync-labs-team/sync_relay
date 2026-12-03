@@ -54,6 +54,6 @@
   "alias_warn": "sync_relay: la(s) variable(s) {names} aún valen, pero se van en la 0.4.0. Usa el nombre SYNC_RELAY_*.",
   "sub_wait": "{n} tarea(s) en segundo plano de esta sesión siguen ejecutándose (Claude Code manda a segundo plano todo Bash de más de unos 180 s). No devuelvas un resultado parcial: espera el aviso de fin y solo entonces envía tu informe final.",
   "long_command": "- comando largo: Claude Code manda a segundo plano todo Bash de más de ~180 s; espera el aviso de fin y devuelve el resultado final, nunca solo el parcial.",
-  "lock_hint": "🔒 relay activo: la principal solo orquesta · /relay off lo desactiva",
+  "lock_hint": "🔒 relay activo (no es sandbox) · /relay off desactiva solo esta sesión",
   "pattern_ignored": "⚠ relay: {n} patrón(es) ignorado(s) (1ª palabra literal)"
 }
