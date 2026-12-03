@@ -1812,19 +1812,19 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
     """SessionEnd(clear) of Claude Code: reads the transcript and the task list of the session that ENDS (session_id and
     transcript_path come in the hook input) and keeps only the finished text in `_clear-<key>.json` in the private state folder;
     the SessionStart(clear) of the same process shows it once. `prazo` is the monotonic deadline, counted from the hook's entry.
-    Prints nothing (the output of this event is dropped). Never raises."""
+    Prints nothing (the output of this event is dropped). Returns the outcome for the clear log: gravou, vazio, prazo or erro:<Type>. Never raises."""
     try:
         if not (chave or "").startswith("p"):
-            return
+            return "vazio"
         if prazo is None:
             prazo = time.monotonic() + PRAZO_RECAP
         base = base_aprendizado(env, home, nt)
         if pasta_segura(base, cfg["recap"]) is None:
-            return
+            return "vazio"
         nome = "_clear-%s.json" % chave
         _apagar(base, nome)  # no recap of an older /clear survives a SessionEnd that stops below: the file goes or becomes a tombstone
         if not cfg["recap"]:
-            return
+            return "vazio"
         sid, tp = d.get("session_id"), d.get("transcript_path")
         pedido = resposta = None
         cortado = False
@@ -1832,7 +1832,7 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
             fim = _ler_fim(tp, JANELA_RECAP) or []
             for linha in reversed(fim):
                 if time.monotonic() > prazo:
-                    return
+                    return "prazo"
                 if pedido is not None and resposta is not None:
                     break
                 if '"user"' not in linha and '"assistant"' not in linha:
@@ -1850,7 +1850,7 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
                     texto = " ".join(_textos(e))
                     pedido = texto if _e_pedido(texto) else None
             if time.monotonic() > prazo:
-                return
+                return "prazo"
             try:
                 cortado = os.path.getsize(tp) > JANELA_RECAP
             except OSError:
@@ -1861,7 +1861,7 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
             try:
                 for e in os.scandir(os.path.join(env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "tasks", sid)):
                     if time.monotonic() > prazo:
-                        return
+                        return "prazo"
                     n += 1
                     if n > MAX_ENTRADAS:
                         parciais = True
@@ -1900,7 +1900,7 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
             if feitas:
                 corpo.append(t("recap_done", n=feitas))
         if not corpo:
-            return
+            return "vazio"
         tela = "\n".join([t("recap_previous") + (" " + t("recap_partial") if parcial else "")] + corpo)
         dados, recriar = "", False
         if cfg["recap_context"]:  # only the data: the "untrusted history" mark is added at the SessionStart that shows it
@@ -1930,9 +1930,39 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
                 linhas.append(v)
             dados, recriar = "\n".join(linhas), bool(abertas) and completo
         if time.monotonic() > prazo:
-            return
+            return "prazo"
         salvar_estado(base, nome, {"v": 1, "ts": time.time(), "sid": sid[:64] if isinstance(sid, str) else "", "tela": tela,
                                    "dados": dados, "recriar": recriar})
+        return "gravou"
+    except Exception as e:
+        return "erro:" + type(e).__name__
+
+
+MAX_LOG_CLEAR = 50  # lines kept in stats/clear.log
+
+
+def registrar_clear(base, evento, pid, t0, resultado):
+    """One line per /clear hook in <state>/stats/clear.log (UTC time, event, CLAUDE_PID, ms since the hook began, outcome); the last
+    MAX_LOG_CLEAR lines stay. No conversation text. Never raises: a log that cannot be written is only a missing line.
+    shortcut: read-modify-write without a lock, two hooks at the same instant may drop a line, when it matters switch to O_APPEND + trim."""
+    try:
+        pasta = pasta_segura(os.path.join(base, "stats"), True)
+        if pasta is None:
+            return
+        arq = os.path.join(pasta, "clear.log")
+        try:
+            with open(arq, "rb") as f:
+                antigas = f.read(MAX_LOG_CLEAR * 200).decode("ascii", "replace").splitlines()
+        except OSError:
+            antigas = []
+        res = re.sub(r"[^A-Za-z0-9_:-]", "?", str(resultado))[:60]
+        pid = pid if re.fullmatch(r"[0-9]{1,10}", pid or "") else "-"
+        nova = "%s %s pid=%s ms=%d %s" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), evento, pid,
+                                         max(0, round((time.monotonic() - t0) * 1000)), res)
+        tmp = "%s.%d.tmp" % (arq, os.getpid())
+        with open(tmp, "w", encoding="ascii") as f:
+            f.write("\n".join((antigas + [nova])[-MAX_LOG_CLEAR:]) + "\n")
+        os.replace(tmp, arq)
     except Exception:
         pass
 
@@ -2036,7 +2066,8 @@ def processar(d, cli, env, home, nt):
     t = Textos(escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home)))
     if evento == "SessionEnd":
         if cli == "claude" and tipo is True and d.get("reason") == "clear":
-            recap_no_fim(d, cfg, env, home, nt, t, chave, t0 + PRAZO_RECAP)
+            res = recap_no_fim(d, cfg, env, home, nt, t, chave, t0 + PRAZO_RECAP)
+            registrar_clear(base_aprendizado(env, home, nt), "SessionEnd", env.get("CLAUDE_PID"), t0, res)
         return None, None
     if texto == "relay learn":  # the explicit command is also available when host detection is inconclusive
         r = resumo_aprendizado(cfg, cli, env, home, nt, t).replace("sync_relay: ", "sync_relay learn: ", 1)
@@ -2155,11 +2186,15 @@ def processar(d, cli, env, home, nt):
                 extra = [t("lock_hint")] + ([t("pattern_ignored", pats=", ".join("`%s`" % p for p in ign))] if ign else [])
                 extra.append(aviso_do_repo(d, pasta, cli, env, t))
                 aviso = {"systemMessage": chr(10).join(x for x in [(aviso or {}).get("systemMessage")] + extra if x)}
+            if cli == "claude" and d.get("source") == "clear":
+                registrar_clear(base_aprendizado(env, home, nt), "SessionStart", env.get("CLAUDE_PID"), t0, "mostrou" if resumo or recap else "vazio")
             if resumo or recap:
                 aviso = {**(aviso or {}), "systemMessage": "\n".join(x for x in (
                     t("handoff_summary_title") if resumo else "", resumo, recap, (aviso or {}).get("systemMessage")) if x)}
             return _com_aviso(contexto(evento, "\n\n".join(partes)) if partes else None, aviso), mover
-        except Exception:  # claimed but nothing will be printed: give it back, fail open
+        except Exception as e:  # claimed but nothing will be printed: give it back, fail open
+            if cli == "claude" and d.get("source") == "clear":
+                registrar_clear(base_aprendizado(env, home, nt), "SessionStart", env.get("CLAUDE_PID"), t0, "erro:" + type(e).__name__)
             if mover:
                 desfazer(*mover)
             return None, None

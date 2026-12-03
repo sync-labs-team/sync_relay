@@ -3496,6 +3496,74 @@ class Correcoes(AprendeBase):  # review of 0.3.0: findings 1-8
             self.assertIn("claude", j)
 
 
+class IdiomaAuto(unittest.TestCase):  # `lang` auto is the default; the cases of the 0.3.0 decision
+    def test_explicito_vence(self):
+        self.assertEqual(relay.escolher_lang("en", {"LANG": "pt_BR.UTF-8"}, lambda: ("pt_BR", "x"), claude="portuguese"), "en")
+        self.assertEqual(relay.escolher_lang("pt-BR", {"LANG": "en_US.UTF-8"}, lambda: ("en_US", "x"), claude="english"), "pt-BR")
+
+    def test_auto_e_ausente_seguem_settings_do_claude(self):
+        self.assertEqual(relay.PADRAO["lang"], "auto")
+        self.assertEqual(relay.mesclar({})["lang"], "auto")  # key missing
+        for cfg in ("auto", None):
+            self.assertEqual(relay.escolher_lang(cfg, {"LANG": "en_US.UTF-8"}, lambda: ("en_US", "x"), claude="portuguese"), "pt-BR")
+
+    def test_auto_sem_settings_usa_a_maquina(self):
+        self.assertEqual(relay.escolher_lang("auto", {"LANG": "pt_BR.UTF-8"}, lambda: (None, None)), "pt-BR")
+        self.assertEqual(relay.escolher_lang("auto", {}, lambda: ("Portuguese_Brazil", "cp1252")), "pt-BR")
+
+    def test_tudo_ausente_da_en(self):
+        self.assertEqual(relay.escolher_lang(None, {}, lambda: (None, None)), "en")
+        self.assertEqual(relay.escolher_lang("auto", {}, lambda: (_ for _ in ()).throw(ValueError())), "en")
+
+
+class LogDoClear(RecapSemPassagem):
+    LOG = RecapSemPassagem.BASE / "stats" / "clear.log"
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.BASE / "stats", ignore_errors=True)
+        if (self.BASE / "stats").is_file():
+            (self.BASE / "stats").unlink()
+
+    def linhas(self):
+        return self.LOG.read_text("ascii").splitlines()
+
+    def test_uma_linha_por_evento(self):
+        linhas, tarefas = self.basico()
+        self.ida_e_volta(linhas, tarefas)
+        l = self.linhas()
+        self.assertEqual(len(l), 2, l)
+        for x, (evento, res) in zip(l, (("SessionEnd", "gravou"), ("SessionStart", "mostrou"))):
+            self.assertRegex(x, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ %s pid=42 ms=\d+ %s$" % (evento, res))
+        self.assertNotIn("fix X", self.LOG.read_text("ascii"))  # no conversation text
+
+    def test_vazio_sem_pid_e_so_no_clear(self):
+        self.inicio()  # nothing was saved: empty
+        self.fim(self.sessao(*self.basico()[:1]), env={"CLAUDE_PID": None})  # no PID: logged with pid=-
+        self.inicio(source="startup")
+        self.assertRegex(self.linhas()[0], r" SessionStart pid=42 ms=\d+ vazio$")
+        self.assertRegex(self.linhas()[1], r" SessionEnd pid=- ms=\d+ vazio$")
+        self.assertEqual(len(self.linhas()), 2)  # the startup start is not a /clear: no line
+
+    def test_limite_de_50_linhas(self):
+        with tempfile.TemporaryDirectory() as t:
+            for i in range(60):
+                relay.registrar_clear(t, "SessionEnd", "42", time.monotonic(), "gravou")
+            l = (Path(t, "stats", "clear.log")).read_text("ascii").splitlines()
+        self.assertEqual(len(l), 50)
+
+    def test_falha_do_log_nao_quebra_o_gancho(self):
+        self.BASE.mkdir(parents=True, exist_ok=True)
+        (self.BASE / "stats").write_text("not a folder", "ascii")  # the log cannot be written
+        linhas, tarefas = self.basico()
+        self.assertIn("Last request: fix X", self.tela(self.ida_e_volta(linhas, tarefas)))
+        relay.registrar_clear("/nonexistent/\0x", "SessionEnd", "42", time.monotonic(), "gravou")  # never raises
+
+
+for _n in [n for n in dir(RecapSemPassagem) if n.startswith("test_")]:
+    setattr(LogDoClear, _n, None)  # inherits the fixtures only, not the 42 recap tests
+
+
 class Vetores02Correcoes(unittest.TestCase):
     def test_threshold_escrito_sem_faixa(self):  # 4: the core and the band take the same values
         for c in VET["adaptive_cases"]["config_threshold"]:
