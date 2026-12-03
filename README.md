@@ -108,7 +108,7 @@ Some Claude Code sessions start without the task tools (`TaskCreate`, `TaskUpdat
 { "env": { "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1" } }
 ```
 
-Without them the `/clear` recap without a handoff shows only your last request, and the model writes the open steps as a text list instead of tasks.
+Without them the `/clear` recap without a handoff shows only your last request, and, only with `recap_context` on (off by default: the recap is then for the screen alone), the model writes the open steps as a text list instead of tasks. With the default, `continue` does not bring the steps back.
 
 ## How it works
 

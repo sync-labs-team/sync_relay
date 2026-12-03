@@ -106,7 +106,7 @@ Algunas sesiones de Claude Code empiezan sin las herramientas de tareas (`TaskCr
 { "env": { "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1" } }
 ```
 
-Sin ellas el recap de `/clear` sin relevo muestra solo tu última petición, y el modelo escribe los pasos abiertos como una lista de texto en vez de tareas.
+Sin ellas el recap de `/clear` sin relevo muestra solo tu última petición, y, solo con `recap_context` activado (desactivado por defecto: el recap queda entonces solo en pantalla), el modelo escribe los pasos abiertos como una lista de texto en vez de tareas. Con el valor por defecto, `continuar` no recupera los pasos.
 
 ## Cómo funciona
 
