@@ -1800,6 +1800,14 @@ class RecapSemPassagem(Limpo):
         self.assertLess(c.index("#1 "), c.index("#2 "))
         self.assertIn("first open task that is not blocked", c)
 
+    def test_24b_fecho_de_dependencias_respeita_o_teto(self):  # F
+        ts = [self.tarefa(i, "t%d" % i, blockedBy=[str(10 + 2 * i - 1), str(10 + 2 * i)]) for i in range(1, 11)]
+        ts += [self.tarefa(i, "t%d" % i) for i in range(11, 31)]  # the closure of the first 10 is 30 tasks
+        out = self.ida_e_volta([self.u("fix X")], ts, cfg={"recap_context": True})
+        c = self.cx(out)
+        self.assertLessEqual(len(re.findall(r"^#\d+ \[", c, re.M)), 20)
+        self.assertNotIn("first open task that is not blocked", c)  # does not ask to recreate
+
     def test_26_ler_fim_respeita_o_limite(self):  # F
         p = SB / "fim.txt"
         p.write_bytes(b"".join(b"line %04d\n" % i for i in range(400)))

@@ -8,4 +8,6 @@ In scope: a way around the lock that [docs/how-it-works.md](docs/how-it-works.md
 
 Known surface: on Claude Code the plugin answers `PreToolUse` with `permissionDecision: "allow"` for one call, the `Write` of the session's own handoff file. It requires the main session, a valid `CLAUDE_PID`, a `_req-<PID>.txt` marker at most 10 minutes old, a path equal to `<folder>/<name in the marker>` with no `..` and no NTFS alternate stream, a safe folder, a target that is not a link, and at most 8,000 characters of content. It applies in every mode, `off` included. The user's `deny` and `ask` rules still apply. A way to make that pre-approval cover any other write is in scope.
 
+Known and accepted: if both the removal of a `/clear` recap file and its replacement by a tombstone fail, and the disk recovers within 75 seconds, one session's recap can appear in place of another's, in the same process and for the same user; nothing leaves the machine.
+
 Supported: the latest release.

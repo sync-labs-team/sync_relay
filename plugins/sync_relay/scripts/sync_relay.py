@@ -1794,6 +1794,7 @@ def _apagar(base, nome):
     """Deletes a recap file; when that fails, replaces it atomically by an empty record (a tombstone: no screen text, so it is
     read as "no recap"). True when the old content cannot be read any more."""
     try:
+        # shortcut: if remove and the tombstone swap both fail and the disk recovers within 75 s, session A's recap can show in B's place (same process and user, nothing leaves the machine), revisit if the recap ever crosses users
         os.remove(os.path.join(base, nome))
         return True
     except FileNotFoundError:
@@ -1916,7 +1917,7 @@ def recap_no_fim(d, cfg, env, home, nt, t, chave, prazo=None):
                 faltam = {b for x in mostradas for b in x[3]} & ids - {x[0] for x in mostradas}
                 if not faltam:
                     break
-                mostradas = mostradas + [x for x in por_id if x[0] in faltam]
+                mostradas = (mostradas + [x for x in por_id if x[0] in faltam])[:MAX_TAREFAS_CTX]  # never past the cap: a closure that does not fit stays incomplete
             completo = not ({b for x in mostradas for b in x[3]} & ids - {x[0] for x in mostradas})
             usado = _u16("\n".join(linhas)) + 1
             for i, status, subject, bloq in sorted(mostradas, key=lambda x: x[0]):
