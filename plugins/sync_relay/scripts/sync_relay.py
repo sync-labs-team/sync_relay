@@ -1695,14 +1695,24 @@ RECAP_SECOES = {"estado": ("estado atual", "current state", "estado actual"),
 RECAP_MAX = {"estado": 2, "pend": 3, "prox": 5}  # 2 + 3 + 5 items + 2 list headers = 12 lines
 RECAP_ITEM = re.compile(r"^ {0,3}(?:[-*+]|[0-9]{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?(.+)$")
 RECAP_TITULO = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
+RECAP_CERCA = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+RECAP_NEGRITO = re.compile(r"(?<![\w*])\*\*(\S(?:.*?\S)?)\*\*")
 
 
 def recap_da_passagem(texto, t):
     """Short visible recap from the three handoff sections (what the session is, to do, pending); "" when there is none.
     Never raises: the SessionStart must not break because of it."""
     try:
-        secoes, atual = {}, None
+        secoes, atual, cerca = {}, None, None
         for linha in texto.removeprefix("\ufeff").splitlines():
+            c = RECAP_CERCA.match(linha)
+            if cerca:  # inside a fenced code block: nothing is a title or an item
+                if c and c[1][0] == cerca[0] and len(c[1]) >= len(cerca):
+                    cerca = None
+                continue
+            if c:
+                cerca = c[1]
+                continue
             m = RECAP_TITULO.match(linha)
             if m:
                 nome = m[1].strip().rstrip(":").strip().lower()
@@ -1717,7 +1727,8 @@ def recap_da_passagem(texto, t):
             for linha in secoes.get(chave, []):
                 m = RECAP_ITEM.match(linha)
                 if chave == "estado" or m:
-                    v = (m[1] if m else linha).strip().replace("**", "")
+                    v = (m[1] if m else linha).strip()
+                    v = RECAP_NEGRITO.sub(r"\1", v)  # only **paired** bold; a loose ** (2**3) stays
                     if any(category(c) in ("Cc", "Cf", "Zl", "Zp") for c in v):
                         continue  # terminal control or bidi: never shown
                     fora.append(v if len(v) <= 160 else v[:159] + "…")

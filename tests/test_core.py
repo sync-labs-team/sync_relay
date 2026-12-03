@@ -1318,7 +1318,7 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
     escreve = Passagem.escreve
     TITULOS = {
         "en": ("## Current state", "## Pending", "## Next steps", "Recap: ", "To do:", "Pending:"),
-        "pt-BR": ("## Estado atual", "## Pend\u00eancias", "## Pr\u00f3ximos passos", "Recap: ", "A fazer:", "Pend\u00eancias:"),
+        "pt-BR": ("## Estado atual", "## Pend\u00eancias", "## Pr\u00f3ximos passos", "Resumo: ", "A fazer:", "Pend\u00eancias:"),
         "es": ("## Estado actual", "## Pendientes", "## Pr\u00f3ximos pasos", "Resumen: ", "Por hacer:", "Pendientes:"),
     }
     OFF = {"SYNC_RELAY_MODE": "off"}  # lock off: the systemMessage is only the summary/recap, no lock hint
@@ -1367,7 +1367,35 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         self.assertIn("Recap", self.msg("claude", "en", self.corpo("en", "Doing X", "- a", "- b")))  # handoff, lock on too
         p = self.escreve("")
         p.write_bytes(b"## Current state\n\xff\xfe\x00bad\n## Next steps\n- a\n")
-        self.assertNotIn("\ufffd", (rodar("claude", SS, CLI) or {}).get("systemMessage", ""))  # no crash (rodar asserts exit 0)
+        # invalid UTF-8 is read with replacement: the control bytes are dropped, the rest still shows (rodar asserts exit 0)
+        self.assertEqual((rodar("claude", SS, {**CLI, **self.OFF}) or {}).get("systemMessage", ""), "To do:\n- a")
+
+    def test_titulo_dentro_de_bloco_de_codigo_nao_e_secao(self):
+        for cerca in ("```", "~~~"):
+            with self.subTest(cerca=cerca):
+                m = self.msg("claude", "en", "## Notes\n" + cerca + "markdown\n## Current state\nExample\n" + cerca + "\n", self.OFF)
+                self.assertNotIn("Recap", m)
+        m = self.msg("claude", "en", "```\n## Next steps\n- fake\n```\n## Current state\nReal\n## Next steps\n- real\n", self.OFF)
+        self.assertEqual(m, "Recap: Real\nTo do:\n- real")
+
+    def test_negrito_sai_mas_asteriscos_soltos_ficam(self):
+        m = self.msg("claude", "en", self.corpo("en", "**Bold** state", "- ok", "1. check 2**3 and **x**"), self.OFF)
+        self.assertIn("Recap: Bold state", m)
+        self.assertIn("- check 2**3 and x", m)
+
+    def test_bom_utf8_e_crlf(self):
+        texto = "\ufeff# Handoff\r\n## Current state\r\nDoing X\r\n## Next steps\r\n- do Y\r\n"
+        self.assertEqual(self.msg("claude", "en", texto, self.OFF), "Recap: Doing X\nTo do:\n- do Y")
+
+    def test_linha_longa_corta_em_160(self):
+        m = self.msg("claude", "en", "## Current state\n" + "a" * 300 + "\n", self.OFF)
+        self.assertEqual(m, "Recap: " + "a" * 159 + "\u2026")
+        m = self.msg("claude", "en", "## Current state\n" + "a" * 160 + "\n", self.OFF)
+        self.assertEqual(m, "Recap: " + "a" * 160)
+
+    def test_titulos_em_qualquer_idioma_valem_em_qualquer_sessao(self):
+        m = self.msg("claude", "pt-BR", "## Current state\nDoing X\n## Pendientes\n- p\n## Pr\u00f3ximos passos\n- n\n", self.OFF)
+        self.assertEqual(m, "Resumo: Doing X\nA fazer:\n- n\nPend\u00eancias:\n- p")
 
     def test_recap_nao_mostra_controle_de_terminal(self):
         m = self.msg("claude", "en", self.corpo("en", "\x1b[31mred", "- ok", "- left\u202eright"), self.OFF)
