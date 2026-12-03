@@ -37,6 +37,7 @@ On Claude Code the technical name is the kebab-case `sync-relay` (id `sync-relay
 - The plugin learns when to switch from local session history and caps that point before auto-compaction when the limit is known. The cost calculation and its assumptions are in [docs/how-it-works.md](docs/how-it-works.md).
 - Hooks cost about 196 ms per call on Windows with the Microsoft Store `python3` shortcut, and about 26 ms of interpreter time with python.org Python.
 - The plugin makes no network calls. It stores handoffs under your user profile and caps them at 9,000 characters. It removes its own handoff files in the default folder after seven days.
+- `/clear` without a handoff (Claude Code): the screen shows the last request, the last reply and the open tasks of the session that ended (up to 10 lines). `"recap": false` turns it off; `"recap_context": true` also puts it, marked as history, in the new session's context, which sends it to the model provider. Codex has no such recap.
 
 ## Quickstart
 
@@ -88,6 +89,8 @@ For reminders with a fixed threshold of 150,000 tokens above the session floor, 
 | `button` | `true` | Show the fixed button (Claude Code). |
 | `auto` | `false` | Start with the automatic switch on (Claude Code). |
 | `lang` | `auto` | `auto`, `en`, `pt-BR` or `es`. With `auto` the language follows Claude Code's `language` setting, then the system. Order and details: [docs/configuration.md](docs/configuration.md). |
+| `recap` | `true` | `/clear` without a handoff (Claude Code) shows the last request, last reply and tasks of the session that ended. `false` reads and keeps nothing. |
+| `recap_context` | `false` | Also puts that recap, marked as history, in the new session's context (it goes to the model provider). |
 | `handoff_dir` | per user | Where the handoff files go. |
 | `routing` | see docs | Agent, model and effort per layer and CLI. |
 | `allow_reads` | `true` | `false` turns off the read exception below. |

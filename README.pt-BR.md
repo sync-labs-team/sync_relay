@@ -37,6 +37,7 @@ O Claude Code aceita `sync_relay` de um catálogo local. O aviso de nome faz `cl
 - O plugin aprende o ponto de troca com o histórico local e limita esse ponto antes da compactação automática quando o limite é conhecido. O cálculo de custo e suas premissas estão em [docs/how-it-works.md](docs/how-it-works.md).
 - O gancho custa cerca de 196 ms por chamada no Windows com o atalho `python3` da Microsoft Store, e cerca de 26 ms de interpretador com o Python do python.org.
 - O plugin não faz chamadas de rede. As passagens ficam no seu perfil de usuário e têm até 9.000 caracteres. O plugin apaga suas próprias passagens na pasta padrão após sete dias.
+- `/clear` sem passagem (Claude Code): a tela mostra o último pedido, a última resposta e as tarefas abertas da sessão que acabou (até 10 linhas). `"recap": false` desliga; `"recap_context": true` também a põe, marcada como histórico, no contexto da sessão nova, o que a envia ao provedor do modelo. O Codex não tem esse recap.
 
 ## Início rápido
 
@@ -88,6 +89,8 @@ Para receber lembretes a partir de 150.000 tokens acima do piso da sessão, use 
 | `button` | `true` | Mostrar o botão fixo (Claude Code). |
 | `auto` | `false` | Começar com a troca automática ligada (Claude Code). |
 | `lang` | `auto` | `auto`, `en`, `pt-BR` ou `es`. Com `auto` o idioma segue a chave `language` do Claude Code e depois o sistema. Ordem e detalhes: [docs/configuration.md](docs/configuration.md). |
+| `recap` | `true` | `/clear` sem passagem (Claude Code) mostra o último pedido, a última resposta e as tarefas da sessão que acabou. `false` não lê nem guarda nada. |
+| `recap_context` | `false` | Também põe esse recap, marcado como histórico, no contexto da sessão nova (vai ao provedor do modelo). |
 | `handoff_dir` | por usuário | Onde ficam os arquivos de passagem. |
 | `routing` | veja os docs | Agente, modelo e esforço por camada e por CLI. |
 | `allow_reads` | `true` | `false` desliga a exceção de leitura abaixo. |

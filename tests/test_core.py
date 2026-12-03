@@ -34,7 +34,8 @@ CHAVES = ["reminder", "denied", "routing_header", "decision_menu", "decision_men
           "tier_plan", "handoff_request", "handoff_injected", "handoff_summary_request", "handoff_summary_title",
           "handoff_summary_fallback", "stop_warning", "report_too_long", "detect_failed",
           "handoff_dir_unusable", "routing_cut", "mode_off", "mode_remind", "mode_on", "repo_released", "alias_warn", "sub_wait", "long_command", "mode_ack", "mode_failed", "lock_hint", "pattern_ignored",
-          "recap_prefix", "recap_todo", "recap_pending", "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
+          "recap_prefix", "recap_todo", "recap_pending", "recap_previous", "recap_partial", "recap_last_request", "recap_last_reply", "recap_tasks",
+          "recap_task_in_progress", "recap_task_pending", "recap_done", "recap_injected", "recap_recreate", "handoff_tasks", "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
 
 spec = importlib.util.spec_from_file_location("relay", SCRIPT)
 relay = importlib.util.module_from_spec(spec)
@@ -691,6 +692,13 @@ class ManifestoClaude(unittest.TestCase):
         self.assertEqual(plugin["name"], "sync_relay")
         self.assertEqual(mkt["name"], "sync_relay")
         self.assertEqual([x["name"] for x in mkt["plugins"]], ["sync_relay"])
+
+    def test_sessionend_so_no_claude_e_so_no_clear(self):  # scenario 28
+        claude = json.loads((PLUGIN / "hooks" / "claude.json").read_text("utf-8"))["hooks"]
+        fim = claude.get("SessionEnd", [])
+        self.assertEqual([x["matcher"] for x in fim], ["clear"])
+        self.assertEqual(fim[0]["hooks"][0]["command"], claude["Stop"][0]["hooks"][0]["command"])
+        self.assertNotIn("SessionEnd", json.loads((PLUGIN / "hooks" / "codex.json").read_text("utf-8"))["hooks"])
 
     def test_codex_rejeita_kebab(self):
         for plugin, mkt in (
@@ -1444,6 +1452,401 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
             for t in (est, pen, nxt):
                 with self.subTest(lang=lang, titulo=t):
                     self.assertIn(t, pedido)
+
+
+class RecapSemPassagem(Limpo):
+    """/clear without a handoff (Claude Code): the SessionEnd(clear) of the old session writes the recap into the plugin's private
+    folder, the SessionStart(clear) of the same process shows it once and deletes it."""
+    A, B = "aaaaaaaa-0000-4000-8000-00000000000a", "bbbbbbbb-0000-4000-8000-00000000000b"
+    ENV = {**CLI, "CLAUDE_PID": "42"}
+    BASE = PADRAO.parent
+    ARQ = BASE / "_clear-p42.json"
+    HEAD = "Previous session (before /clear, no handoff):"
+    escreve = Passagem.escreve
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(SB / ".claude", ignore_errors=True)
+        if self.BASE.is_file():
+            self.BASE.unlink()
+        for p in self.BASE.glob("_clear-*"):
+            shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink()
+
+    # fixtures
+    def u(self, texto, **kw):
+        return {"type": "user", "message": {"role": "user", "content": texto}, **kw}
+
+    def a(self, texto):
+        return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": texto}]}}
+
+    def tarefa(self, i, subject, status="pending", **kw):
+        return ("%s.json" % i, {"id": str(i), "subject": subject, "description": "d", "status": status, "blocks": [], "blockedBy": [], **kw})
+
+    def transcript(self, raiz, sid, linhas):
+        pasta = raiz / "projects" / "p"
+        pasta.mkdir(parents=True, exist_ok=True)
+        tp = pasta / (sid + ".jsonl")
+        tp.write_bytes(b"\n".join(x if isinstance(x, bytes) else json.dumps(x).encode("utf-8") for x in linhas) + b"\n")
+        return str(tp)
+
+    def tarefas_em(self, raiz, sid, tarefas):
+        pasta = raiz / "tasks" / sid
+        pasta.mkdir(parents=True, exist_ok=True)
+        for nome, v in tarefas:
+            (pasta / nome).write_bytes(v if isinstance(v, bytes) else json.dumps(v).encode("utf-8"))
+
+    def sessao(self, linhas, tarefas=(), sid=None):
+        raiz = SB / ".claude"
+        self.tarefas_em(raiz, sid or self.A, tarefas) if tarefas else None
+        return self.transcript(raiz, sid or self.A, linhas)
+
+    def basico(self):
+        return ([self.u("fix X"), self.a("Next: step 1 of Y")],
+                [self.tarefa(1, "Doing one", "in_progress"), self.tarefa(2, "Later two"), self.tarefa(3, "Done three", "completed"),
+                 self.tarefa(4, "Done four", "completed")])
+
+    def _env(self, env):
+        return {k: v for k, v in {**self.ENV, **(env or {})}.items() if v is not None}
+
+    def fim(self, tp, sid=None, reason="clear", cli="claude", env=None, cfg=None, **kw):
+        return rodar(cli, {"hook_event_name": "SessionEnd", "reason": reason, "session_id": sid or self.A, "transcript_path": tp,
+                           "cwd": "C:\\Proj\\A", **kw}, self._env(env), {"adaptive": False, **(cfg or {})})
+
+    def inicio(self, source="clear", cli="claude", env=None, cfg=None, **kw):
+        return rodar(cli, {**SS, "source": source, "session_id": self.B, **kw}, self._env(env), {"adaptive": False, **(cfg or {})})
+
+    def tela(self, out):
+        return (out or {}).get("systemMessage", "")
+
+    def cx(self, out):
+        return ((out or {}).get("hookSpecificOutput") or {}).get("additionalContext", "")
+
+    def ida_e_volta(self, linhas, tarefas=(), env=None, cfg=None):
+        self.fim(self.sessao(linhas, tarefas), env=env, cfg=cfg)
+        return self.inicio(env=env, cfg=cfg)
+
+    def arquivo(self, **kw):
+        e = {"v": 1, "ts": time.time(), "sid": self.A, "tela": self.HEAD + "\nLast request: ZZZ", "contexto": "", "recriar": False, **kw}
+        self.BASE.mkdir(parents=True, exist_ok=True)
+        self.ARQ.write_text(json.dumps(e), "utf-8")
+
+    def sem_arquivos(self):
+        return list(self.BASE.glob("_clear-*")) == []
+
+    # scenarios
+    def test_01_basico(self):  # F
+        linhas, tarefas = self.basico()
+        out = self.ida_e_volta(linhas, tarefas)
+        m = self.tela(out)
+        for x in (self.HEAD, "Last request: fix X", "Last reply: Next: step 1 of Y", "Tasks:", "- [in progress] Doing one",
+                  "- [pending] Later two", "2 done"):
+            self.assertIn(x, m)
+        ls = m.splitlines()
+        self.assertLessEqual(ls.index("2 done") - ls.index(self.HEAD) + 1, 10)
+        self.assertNotIn("fix X", self.cx(out))  # recap_context is off by default
+
+    def test_02_contexto(self):  # F
+        linhas, tarefas = self.basico()
+        out = self.ida_e_volta(linhas, tarefas, cfg={"recap_context": True})
+        c = self.cx(out)
+        for x in ("[recap]", "<previous-session>", "fix X", "#1 [in_progress] Doing one", "#2 [pending] Later two"):
+            self.assertIn(x, c)
+        self.assertGreater(c.index("recreate the open tasks"), c.index("</previous-session>"))
+        self.assertLessEqual(len(c.encode("utf-16-le")) // 2, 9000)
+
+    def test_03_recap_false(self):  # P
+        linhas, tarefas = self.basico()
+        out = self.ida_e_volta(linhas, tarefas, cfg={"recap": False})
+        self.assertNotIn("Last request", self.tela(out))
+        self.assertTrue(self.sem_arquivos())
+
+    def test_04_outro_pid(self):  # P (the precondition is F)
+        linhas, tarefas = self.basico()
+        self.fim(self.sessao(linhas, tarefas))
+        self.assertTrue(self.ARQ.exists())
+        self.assertNotIn("Last request", self.tela(self.inicio(env={"CLAUDE_PID": "43"})))
+        self.assertTrue(self.ARQ.exists())
+
+    def test_05_sem_arquivo_igual_a_recap_false(self):  # P
+        a, b = self.inicio(), self.inicio(cfg={"recap": False})
+        self.assertEqual(a, b)
+
+    def test_06_uso_unico(self):  # F
+        linhas, tarefas = self.basico()
+        tp = self.sessao(linhas, tarefas)
+        self.fim(tp)
+        self.assertIn("Last request", self.tela(self.inicio()))
+        self.assertFalse(self.ARQ.exists())
+        self.assertNotIn("Last request", self.tela(self.inicio()))
+        for source in ("startup", "resume", "compact"):
+            with self.subTest(source=source):
+                self.fim(tp)
+                self.assertTrue(self.ARQ.exists())
+                self.assertNotIn("Last request", self.tela(self.inicio(source)))
+                self.assertFalse(self.ARQ.exists())
+
+    def test_07_validade(self):  # F
+        self.arquivo(ts=time.time() - 76)
+        self.assertNotIn("ZZZ", self.tela(self.inicio()))
+        self.assertFalse(self.ARQ.exists())
+        self.arquivo(ts=time.time() - 5)
+        self.assertIn("ZZZ", self.tela(self.inicio()))
+
+    def test_08_apaga_antes(self):  # F
+        self.arquivo(tela=self.HEAD + "\nLast request: OLD-A")
+        self.fim("", sid=self.B)
+        self.assertFalse(self.ARQ.exists())
+        self.assertNotIn("OLD-A", self.tela(self.inicio()))
+
+    def test_09_passagem_vence(self):
+        linhas, tarefas = self.basico()
+        self.fim(self.sessao(linhas, tarefas))
+        self.assertTrue(self.ARQ.exists())
+        self.escreve("## Current state\nDoing X\n## Next steps\n- do Y\n")
+        m = self.tela(self.inicio())
+        self.assertIn("Recap: Doing X", m)
+        self.assertNotIn("Last request", m)
+        self.assertFalse(self.ARQ.exists())
+        self.assertEqual(len(list(HD.glob("*.usada.md"))), 1)
+
+    def test_10_arquivo_corrompido_e_passagem_valida(self):  # P
+        self.BASE.mkdir(parents=True, exist_ok=True)
+        self.ARQ.write_bytes(b"{{{{ not json \xff")
+        self.escreve("## Current state\nDoing X\n## Next steps\n- do Y\n")
+        out = self.inicio()
+        self.assertIn("Recap: Doing X", self.tela(out))
+        self.assertTrue(self.cx(out).endswith("- do Y\n"))
+
+    def test_11_arquivo_hostil(self):  # P
+        tela = self.HEAD + "\nLast request: ZZZ"
+        casos = {
+            "lista": b"[]", "ts str": dict(ts="now"), "ts bool": dict(ts=True), "ts futuro": dict(ts=time.time() + 1000),
+            "csi": dict(tela=tela + "\x1b[2J"), "bidi": dict(tela=tela + "\u202e"),
+            "11 linhas": dict(tela="\n".join("ZZZ%d" % i for i in range(11))), "contexto grande": dict(contexto="ZZZ" * 1400),
+            "70 KiB": dict(tela="ZZZ" + "x" * 70000), "tela nao str": dict(tela=["ZZZ"]), "recriar nao bool": dict(recriar="yes"),
+        }
+        for nome, v in casos.items():
+            with self.subTest(nome):
+                if isinstance(v, bytes):
+                    self.BASE.mkdir(parents=True, exist_ok=True)
+                    self.ARQ.write_bytes(v)
+                else:
+                    self.arquivo(**v)
+                out = self.inicio(cfg={"recap_context": True})
+                self.assertNotIn("ZZZ", self.tela(out) + self.cx(out))
+                self.assertFalse(self.ARQ.exists())
+        self.ARQ.unlink(missing_ok=True)
+        self.ARQ.mkdir()
+        self.assertNotIn("ZZZ", self.tela(self.inicio()))
+        self.assertTrue(self.ARQ.is_dir())
+
+    def test_12_conta_do_maestri_com_juncao_em_projects(self):  # F: projects is a junction/link, tasks a real folder
+        acct = SB / "acct"
+        shutil.rmtree(acct, ignore_errors=True)
+        acct.mkdir()
+        alvo = SB / ".claude" / "projects"
+        alvo.mkdir(parents=True, exist_ok=True)
+        link = acct / "projects"
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(alvo)], check=True, capture_output=True)
+        else:
+            os.symlink(alvo, link, target_is_directory=True)
+        try:
+            linhas, tarefas = self.basico()
+            self.transcript(SB / ".claude", self.A, linhas)
+            self.tarefas_em(acct, self.A, tarefas)
+            env = {"CLAUDE_CONFIG_DIR": str(acct)}
+            self.fim(str(link / "p" / (self.A + ".jsonl")), env=env)
+            m = self.tela(self.inicio(env=env))
+            for x in ("Last request: fix X", "Last reply: Next: step 1 of Y", "- [in progress] Doing one"):
+                self.assertIn(x, m)
+        finally:
+            (os.rmdir if os.name == "nt" else os.unlink)(link)
+            shutil.rmtree(acct, ignore_errors=True)
+
+    def test_13_limites(self):  # F
+        grande = "x" * (600 * 1024)
+        tarefas = [self.tarefa(1, "open one")]
+        with self.subTest("a: last answer larger than the window"):
+            self.fim(self.sessao([self.u("fix X"), self.a(grande)], tarefas))
+            m = self.tela(self.inicio())
+            self.assertIn(self.HEAD + " (partial)", m)
+            self.assertIn("- [pending] open one", m)
+            self.assertNotIn("Last request", m)
+            self.assertNotIn("Last reply", m)
+        with self.subTest("b: tool result larger than the window, short answer"):
+            ferr = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": grande}]}}
+            self.fim(self.sessao([self.u("fix X"), self.a("old"), ferr, self.a("short reply")], tarefas))
+            m = self.tela(self.inicio())
+            self.assertIn("Last reply: short reply", m)
+            self.assertNotIn("Last request", m)
+            self.assertIn("(partial)", m)
+        with self.subTest("c: 250 task files"):
+            from unittest import mock  # in-process with a long deadline: 200 file reads can take >0.9 s on a slow disk
+            tp = self.sessao([self.u("fix X")], [self.tarefa(i, "t%d" % i, "completed") for i in range(1, 251)])
+            d = {"hook_event_name": "SessionEnd", "reason": "clear", "session_id": self.A, "transcript_path": tp}
+            with mock.patch.object(relay, "PRAZO_RECAP", 60):
+                relay.recap_no_fim(d, relay.mesclar({}), {**SBENV, **self.ENV}, str(SB), os.name == "nt", relay.Textos("en"), "p42")
+            m = self.tela(self.inicio())
+            self.assertIn("(partial)", m)
+            self.assertNotIn("250", m)
+        with self.subTest("d: task file of 70 KiB"):
+            shutil.rmtree(SB / ".claude" / "tasks", ignore_errors=True)
+            self.fim(self.sessao([self.u("fix X")], [self.tarefa(1, "small"), self.tarefa(2, "huge", description="d" * 70000)]))
+            m = self.tela(self.inicio())
+            self.assertIn("small", m)
+            self.assertNotIn("huge", m)
+
+    def test_14_dado_sujo(self):  # F
+        linhas = [self.u("real ask"), self.a("real reply"), b"\xff\xfe garbage", self.u(7), {"type": "assistant", "message": {"content": 5}},
+                  {"type": "user", "message": "str"}, b'{"type":"assistant","message":{"con']
+        tarefas = [("1.json", {"subject": ["x"], "status": "pending"}), ("2.json", {"subject": "weird one", "status": "weird"}),
+                   ("abc.json", {"subject": "not numeric", "status": "pending"}), ("3.json", b"{not json"), ("4.json", b"[]"),
+                   self.tarefa(5, "good one", "in_progress", blockedBy=["x", 7, "6"])]
+        m = self.tela(self.ida_e_volta(linhas, tarefas))
+        for x in ("Last request: real ask", "Last reply: real reply", "- [in progress] good one"):
+            self.assertIn(x, m)
+        for x in ("weird one", "not numeric"):
+            self.assertNotIn(x, m)
+
+    def test_15_filtro_do_pedido(self):  # F
+        lixo = [self.u("<task-notification>x</task-notification>"), self.u("<command-name>/model</command-name>"), self.u("relay"),
+                self.u("/relay off"), self.u("relay learn"), self.u("meta ask", isMeta=True),
+                {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "r"}]}}]
+        m = self.tela(self.ida_e_volta([self.u("real ask"), self.a("a reply")] + lixo))
+        self.assertIn("Last request: real ask", m)
+        for ped in ("<pasted_content>abc</pasted_content> fix it", "<div>x</div>"):
+            with self.subTest(ped):
+                m = self.tela(self.ida_e_volta([self.u("older"), self.u(ped), self.a("a reply")]))
+                self.assertIn("Last request: " + ped, m)
+
+    def test_16_terminal(self):  # F
+        longo = "s" * 300
+        linhas = [self.u("bad \x1b[2J ask"), self.a("ok reply \u202e")]
+        m = self.tela(self.ida_e_volta(linhas, [self.tarefa(1, "evil \x1b[2J"), self.tarefa(2, longo)]))
+        self.assertIn(self.HEAD, m)
+        self.assertNotIn("\x1b", m)
+        self.assertNotIn("\u202e", m)
+        self.assertNotIn("Last request", m)
+        self.assertNotIn("Last reply", m)
+        self.assertNotIn("evil", m)
+        self.assertIn("- [pending] " + "s" * 159 + "\u2026", m)
+        self.assertNotIn("s" * 160, m)
+
+    def test_17_lista_compartilhada(self):  # F
+        linhas, tarefas = self.basico()
+        self.tarefas_em(SB / ".claude", "lista", [self.tarefa(1, "shared one")])
+        out = self.ida_e_volta(linhas, tarefas, env={"CLAUDE_CODE_TASK_LIST_ID": "lista"}, cfg={"recap_context": True})
+        m = self.tela(out)
+        self.assertIn("Last request: fix X", m)
+        self.assertNotIn("Doing one", m)
+        self.assertNotIn("shared one", m)
+        self.assertNotIn("[in progress]", m)
+        self.assertNotIn("recreate the open tasks", self.cx(out))
+
+    def test_18_lista_carregada(self):  # F
+        linhas, tarefas = self.basico()
+        self.tarefas_em(SB / ".claude", self.B, [self.tarefa(1, "loaded")])
+        out = self.ida_e_volta(linhas, tarefas, cfg={"recap_context": True})
+        self.assertIn("- [in progress] Doing one", self.tela(out))
+        self.assertIn("#1 [in_progress] Doing one", self.cx(out))
+        self.assertNotIn("recreate the open tasks", self.cx(out))
+
+    def test_19_codex_sem_recap(self):  # P
+        with tempfile.TemporaryDirectory() as tmp:
+            rp = rollout(tmp, "codex-tui")
+            self.fim(rp, cli="codex")
+            self.assertTrue(self.sem_arquivos())
+            self.arquivo()
+            self.assertNotIn("ZZZ", self.tela(self.inicio(cli="codex", transcript_path=rp)))
+
+    def test_20_so_sessao_principal_do_claude(self):  # P
+        linhas, tarefas = self.basico()
+        tp = self.sessao(linhas, tarefas)
+        self.fim(tp, env={"CLAUDE_CODE_ENTRYPOINT": None})
+        self.fim(tp, env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
+        self.fim(tp, agent_id="sub-1")
+        self.assertTrue(self.sem_arquivos())
+
+    def test_21_pasta_base_inutilizavel(self):  # P
+        shutil.rmtree(self.BASE, ignore_errors=True)
+        self.BASE.write_text("x", "utf-8")
+        self.addCleanup(lambda: self.BASE.unlink() if self.BASE.is_file() else None)
+        linhas, tarefas = self.basico()
+        self.fim(self.sessao(linhas, tarefas))
+        self.assertNotIn("Last request", self.tela(self.inicio()))
+
+    def test_22_limpeza_de_7_dias(self):  # F
+        self.BASE.mkdir(parents=True, exist_ok=True)
+        velho, novo = self.BASE / "_clear-p99.json", self.BASE / "_clear-p98.json"
+        velho.write_text("{}", "utf-8")
+        novo.write_text("{}", "utf-8")
+        t8 = time.time() - 8 * 86400
+        os.utime(velho, (t8, t8))
+        self.inicio("startup")
+        self.assertFalse(velho.exists())
+        self.assertTrue(novo.exists())
+
+    def test_23_modo_off_mostra_o_recap(self):  # F
+        linhas, tarefas = self.basico()
+        m = self.tela(self.ida_e_volta(linhas, tarefas, env={"SYNC_RELAY_MODE": "off"}))
+        self.assertIn("Last request: fix X", m)
+
+    def test_24_dependencia(self):  # F
+        out = self.ida_e_volta([self.u("fix X")], [self.tarefa(1, "first", blockedBy=["2"]), self.tarefa(2, "second")],
+                               cfg={"recap_context": True})
+        c = self.cx(out)
+        self.assertIn("#1 [pending] first (blocked by #2)", c)
+        self.assertLess(c.index("#1 "), c.index("#2 "))
+        self.assertIn("first open task that is not blocked", c)
+
+    def test_26_ler_fim_respeita_o_limite(self):  # F
+        p = SB / "fim.txt"
+        p.write_bytes(b"".join(b"line %04d\n" % i for i in range(400)))
+        ls = relay._ler_fim(str(p), 1024)
+        self.assertLessEqual(sum(len(x) + 1 for x in ls), 1024)
+        self.assertEqual(ls[-1], "line 0399")
+        self.assertRegex(ls[0], r"^line [0-9]{4}$")  # the cut first line is dropped
+
+    def test_27_outros_motivos_de_fim(self):  # P
+        linhas, tarefas = self.basico()
+        tp = self.sessao(linhas, tarefas)
+        for reason in ("other", "resume", "logout"):
+            self.fim(tp, reason=reason)
+        self.assertTrue(self.sem_arquivos())
+
+    def test_29_prazo(self):  # F (AttributeError before)
+        from unittest import mock
+        linhas, tarefas = self.basico()
+        d = {"hook_event_name": "SessionEnd", "reason": "clear", "session_id": self.A, "transcript_path": self.sessao(linhas, tarefas)}
+        args = (d, relay.mesclar({}), {**SBENV, **self.ENV}, str(SB), os.name == "nt", relay.Textos("en"), "p42")
+        with mock.patch.object(relay, "PRAZO_RECAP", -1):
+            relay.recap_no_fim(*args)
+        self.assertFalse(self.ARQ.exists())
+        relay.recap_no_fim(*args)
+        self.assertTrue(self.ARQ.exists())
+
+    def test_30_passagem_e_a_frase_de_recriar_tarefas(self):
+        body = "x" * 8000
+        self.escreve(body)
+        c = ctx(rodar("claude", {**SS, "source": "clear"}, CLI))  # a
+        self.assertTrue(c.endswith(body))
+        self.assertNotIn("[handoff cut]", c)
+        self.assertLessEqual(len(c.encode("utf-16-le")) // 2, 9000)
+        curta = "## Current state\nDoing X\n## Next steps\n- do Y\n"
+        self.escreve(curta)
+        with tempfile.TemporaryDirectory() as tmp:  # b
+            c = ctx(rodar("codex", {**SS, "transcript_path": rollout(tmp, "codex-tui")}, CLI))
+        self.assertIn("first recreate the Next steps", c)
+        self.assertIn("(update_plan)", c)
+        self.assertTrue(c.endswith(curta))
+        self.escreve(curta)  # c
+        c = ctx(rodar("claude", {**SS, "source": "clear"}, CLI))
+        self.assertIn("(TaskCreate)", c)
+        self.escreve(curta)  # d
+        c = ctx(rodar("claude", {**SS, "source": "clear"}, {**CLI, "CLAUDE_CODE_TASK_LIST_ID": "lista"}))
+        self.assertNotIn("recreate the Next steps", c)
+        self.assertTrue(c.endswith(curta))
 
 
 class EscritaDaPassagem(Limpo):

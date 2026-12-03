@@ -75,6 +75,8 @@ PADRAO = {
     "adaptive": True,  # learn the switch point from the person's own transcripts; false = the fixed rule of v0.1.1
     "button": True,  # read by the band only (fixed button above the prompt); here so the shared file stays valid
     "stop_warning": True,
+    "recap": True,  # /clear without a handoff (Claude Code): shows the last request, last reply and tasks of the session that ended; false = nothing is read or kept
+    "recap_context": False,  # also puts that recap, marked as history, in the new session's context (it goes to the model provider)
     "report_max_chars": 4000,
     "handoff_dir": "",
     "allowed_tools": [],
@@ -104,7 +106,7 @@ PADRAO = {
     },
 }
 MODOS = ("enforce", "remind", "off")
-EVENTOS = {"PreToolUse", "UserPromptSubmit", "SessionStart", "Stop", "SubagentStop"}
+EVENTOS = {"PreToolUse", "UserPromptSubmit", "SessionStart", "SessionEnd", "Stop", "SubagentStop"}
 PALAVRAS_HANDOFF = {"relay"}
 INICIO_HANDOFF = {"startup", "clear"}  # fork, resume and compact never consume a handoff
 VIDA_ARQUIVO = 7 * 86400
@@ -112,7 +114,7 @@ VIDA_ARQUIVO = 7 * 86400
 NOME_DO_PLUGIN = re.compile(r"[a-z0-9-]+(\.usada)?\.md")  # only in the default folder
 # underscore files: the plugin's own, cleaned in ANY folder (a configured one may hold the user's notes, never these)
 NOME_SUBLINHADO = re.compile(r"_req-[0-9]+\.txt|_detect-[^/\\]+\.flag|_stop-[A-Za-z0-9]+\.flag|_trace-[0-9a-f]{8}\.md"
-                             r"|_modo-[ps][A-Za-z0-9]+\.txt|_repo-[ps][A-Za-z0-9]+-[0-9a-f]{8}\.flag|_alias-[ps][A-Za-z0-9]+\.flag|_sub-[A-Za-z0-9_-]{1,64}\.n")
+                             r"|_modo-[ps][A-Za-z0-9]+\.txt|_repo-[ps][A-Za-z0-9]+-[0-9a-f]{8}\.flag|_alias-[ps][A-Za-z0-9]+\.flag|_sub-[A-Za-z0-9_-]{1,64}\.n|_clear-p[0-9]{1,10}\.json(?:\.[0-9]{1,10}\.tmp)?")
 ALIAS_ANTIGOS = ("MODE", "LANG", "CONFIG")  # SYNCLABS_RELAY_<X> worked before 0.2.0; out in 0.4.0
 MODOS_SESSAO = {"off": "off", "remind": "remind", "on": "enforce"}  # what the user types -> what is stored
 MAX_BLOCOS_SUB = 2  # a subagent is held at most this many times for a background task
@@ -131,6 +133,18 @@ JANELA_AUTO = 400000  # shortcut: the "auto" window of 1M models in Claude Code 
 FOLGA_COMPACTACAO = 33000  # compaction fires at window - min(maxOutput, 20000) - 13000
 JANELA_MIN = 100000  # CLAUDE_CODE_AUTO_COMPACT_WINDOW and autoCompactWindow: the doc's minimum
 MIN_1M = {"opus": (4, 7), "sonnet": (5, 0), "haiku": (5, 5)}  # first version with the 1M window by default
+# recap of the session a /clear ended (SessionEnd writes it, the next SessionStart of the same process shows it)
+HARNESS = re.compile(r"\s*<(?:task-notification|command-(?:name|message|args)|local-command-[a-z]+|bash-(?:input|stdout|stderr)|system-reminder)\b")
+ID_LISTA = re.compile(r"[A-Za-z0-9_-]{1,64}")
+ARQ_TAREFA = re.compile(r"[0-9]{1,6}\.json")
+CTX_LIMPA = re.compile("</?previous-session>|[\ud800-\udfff]")
+JANELA_RECAP = 512 * 1024
+MAX_TAREFA = 64 * 1024
+MAX_ENTRADAS = 200
+MAX_RECAP_CONTEXTO = 4000
+MAX_RECAP_ARQ = 64 * 1024
+PRAZO_RECAP = 0.9  # seconds: the SessionEnd budget is 1.5 s of wall time shared by all its hooks, minus ~0.2 s of Python start-up, with slack
+VALIDADE_RECAP = 75  # seconds: SessionStart:clear began 0.4-1.1 s after the /clear in 7 real cases; 75 covers the 60 s cap a user may set; older = no recap
 
 
 # ---------- config ----------
@@ -764,8 +778,10 @@ def _ler_fim(caminho, n=512 * 1024):
     try:
         with open(caminho, "rb") as f:
             f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - n))
-            return f.read().decode("utf-8", "replace").splitlines()
+            ini = max(0, f.tell() - n)
+            f.seek(ini)
+            linhas = f.read(n).decode("utf-8", "replace").splitlines()
+            return linhas[1:] if ini else linhas  # a window that starts mid-file begins with a cut line
     except (OSError, TypeError):
         return None
 
@@ -1701,6 +1717,13 @@ RECAP_CERCA = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 RECAP_NEGRITO = re.compile(r"(?<![\w*/\\])\*\*([^\W_](?:[^*/\\`]*[^\s*/\\`])?)\*\*")
 
 
+def _linha_visivel(v, n=160):
+    """The line cut to n characters, or None if it holds a terminal control, bidi/format, line separator or lone surrogate."""
+    if any(category(c) in ("Cc", "Cf", "Zl", "Zp", "Cs") for c in v):
+        return None
+    return v if len(v) <= n else v[:n - 1] + "\u2026"
+
+
 def recap_da_passagem(texto, t):
     """Short visible recap from the three handoff sections (what the session is, to do, pending); "" when there is none.
     Never raises: the SessionStart must not break because of it."""
@@ -1732,9 +1755,10 @@ def recap_da_passagem(texto, t):
                 if chave == "estado" or m:
                     v = (m[1] if m else linha).strip()
                     v = RECAP_NEGRITO.sub(r"\1", v)  # only **paired** bold; a loose ** (2**3) stays
-                    if any(category(c) in ("Cc", "Cf", "Zl", "Zp") for c in v):
+                    v = _linha_visivel(v)
+                    if v is None:
                         continue  # terminal control or bidi: never shown
-                    fora.append(v if len(v) <= 160 else v[:159] + "…")
+                    fora.append(v)
             return fora[:RECAP_MAX[chave]]
 
         estado, prox, pend = itens("estado"), itens("prox"), itens("pend")
@@ -1746,6 +1770,175 @@ def recap_da_passagem(texto, t):
         return "\n".join(linhas)
     except Exception:
         return ""
+
+
+def _textos(e):
+    """The text blocks of a transcript record."""
+    m = e.get("message")
+    c = m.get("content") if isinstance(m, dict) else None
+    if isinstance(c, str):
+        return [c]
+    return [b["text"] for b in c if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)] if isinstance(c, list) else []
+
+
+def _e_pedido(texto):
+    """A real request of the user: not the harness's own records, not the relay commands."""
+    n = " ".join(texto.lower().split()).lstrip("/")
+    return bool(n) and not HARNESS.match(texto) and n not in PALAVRAS_HANDOFF and n != "relay learn" and not (n[:6] == "relay " and n[6:] in MODOS_SESSAO)
+
+
+def recap_no_fim(d, cfg, env, home, nt, t, chave):
+    """SessionEnd(clear) of Claude Code: reads the transcript and the task list of the session that ENDS (session_id and
+    transcript_path come in the hook input) and keeps only the finished text in `_clear-<key>.json` in the private state folder;
+    the SessionStart(clear) of the same process shows it once. Prints nothing (the output of this event is dropped). Never raises."""
+    try:
+        if not (chave or "").startswith("p"):
+            return
+        base = base_aprendizado(env, home, nt)
+        if pasta_segura(base, cfg["recap"]) is None:
+            return
+        nome = "_clear-%s.json" % chave
+        try:
+            os.remove(os.path.join(base, nome))  # no recap of an older /clear survives a SessionEnd that fails below
+        except OSError:
+            pass
+        if not cfg["recap"]:
+            return
+        prazo = time.monotonic() + PRAZO_RECAP
+        sid, tp = d.get("session_id"), d.get("transcript_path")
+        pedido = resposta = None
+        cortado = False
+        if isinstance(tp, str) and tp and os.path.isabs(tp):  # the path comes from the CLI itself: no link or folder check
+            for linha in reversed(_ler_fim(tp, JANELA_RECAP) or []):
+                if time.monotonic() > prazo:
+                    return
+                if pedido is not None and resposta is not None:
+                    break
+                if '"user"' not in linha and '"assistant"' not in linha:
+                    continue
+                try:
+                    e = json.loads(linha)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(e, dict) or e.get("isSidechain"):
+                    continue
+                if e.get("type") == "assistant" and resposta is None:
+                    blocos = [x for x in _textos(e) if x.strip()]
+                    resposta = blocos[-1] if blocos else None
+                elif e.get("type") == "user" and pedido is None and not e.get("isMeta"):
+                    texto = " ".join(_textos(e))
+                    pedido = texto if _e_pedido(texto) else None
+            try:
+                cortado = os.path.getsize(tp) > JANELA_RECAP
+            except OSError:
+                pass
+        tarefas, parciais = [], False
+        if not env.get("CLAUDE_CODE_TASK_LIST_ID") and isinstance(sid, str) and ID_LISTA.fullmatch(sid):
+            n = 0
+            try:
+                for e in os.scandir(os.path.join(env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "tasks", sid)):
+                    if time.monotonic() > prazo:
+                        return
+                    n += 1
+                    if n > MAX_ENTRADAS:
+                        parciais = True
+                        break
+                    if not ARQ_TAREFA.fullmatch(e.name) or not e.is_file() or e.stat().st_size > MAX_TAREFA:
+                        continue
+                    try:
+                        with open(e.path, "rb") as f:
+                            x = json.loads(f.read(MAX_TAREFA).decode("utf-8", "replace"))
+                    except (OSError, ValueError, RecursionError):
+                        continue
+                    if isinstance(x, dict) and isinstance(x.get("subject"), str) and x.get("status") in ("pending", "in_progress", "completed"):
+                        bloq = x.get("blockedBy")
+                        tarefas.append((int(e.name[:-5]), x["status"], x["subject"],
+                                        [b for b in bloq if isinstance(b, str) and re.fullmatch(r"[0-9]{1,6}", b)] if isinstance(bloq, list) else []))
+            except OSError:
+                pass
+        abertas = sorted((x for x in tarefas if x[1] != "completed"), key=lambda x: (x[1] != "in_progress", x[0]))
+        feitas = len(tarefas) - len(abertas)
+        parcial = (cortado and (pedido is None or resposta is None)) or parciais
+
+        def linha(v):
+            return _linha_visivel(" ".join(v.split()))
+
+        corpo = []
+        for rotulo, v in (("recap_last_request", pedido), ("recap_last_reply", resposta)):
+            v = linha(v) if v else None
+            if v:
+                corpo.append(t(rotulo) + ": " + v)
+        if tarefas:
+            corpo.append(t("recap_tasks") + ":")
+            for _, status, subject, _ in abertas[:5]:
+                v = linha(subject)
+                if v:
+                    corpo.append("- [%s] %s" % (t("recap_task_" + status), v))
+            if feitas:
+                corpo.append(t("recap_done", n=feitas))
+        if not corpo:
+            return
+        tela = "\n".join([t("recap_previous") + (" " + t("recap_partial") if parcial else "")] + corpo)
+        contexto_txt = ""
+        if cfg["recap_context"]:
+            def lim(v, n):
+                return _cortar(CTX_LIMPA.sub("", " ".join(v.split())), n)
+
+            dados = ([t("recap_last_request") + ": " + lim(pedido, 500)] if pedido else []) + ([t("recap_last_reply") + ": " + lim(resposta, 800)] if resposta else [])
+            dados += ["#%d [%s] %s%s" % (i, status, lim(subject, 160), " (blocked by %s)" % ", ".join("#" + b for b in bloq) if bloq else "")
+                      for i, status, subject, bloq in abertas[:10]]
+            if feitas:
+                dados.append(t("recap_done", n=feitas))
+            cabeca, cauda = t("recap_injected") + "\n<previous-session>\n", "\n</previous-session>"
+            contexto_txt = cabeca + _cortar("\n".join(dados), MAX_RECAP_CONTEXTO - _u16(cabeca) - _u16(cauda)) + cauda
+        if time.monotonic() > prazo:
+            return
+        salvar_estado(base, nome, {"v": 1, "ts": time.time(), "sid": sid[:64] if isinstance(sid, str) else "", "tela": tela,
+                                   "contexto": contexto_txt, "recriar": bool(abertas)})
+    except Exception:
+        pass
+
+
+def recap_guardado(chave, env, home, nt):
+    """{tela, contexto, recriar} left by the SessionEnd(clear) of this process, or None. One use: the file is deleted whatever
+    it holds. Never raises."""
+    try:
+        if not (chave or "").startswith("p"):
+            return None
+        base = base_aprendizado(env, home, nt)
+        if pasta_segura(base, False) is None:
+            return None
+        arq = os.path.join(base, "_clear-%s.json" % chave)
+        st = os.lstat(arq)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        with open(arq, "rb") as f:
+            bruto = f.read(MAX_RECAP_ARQ)
+        os.remove(arq)
+        if st.st_size > MAX_RECAP_ARQ:
+            return None
+        e = json.loads(bruto.decode("utf-8"))
+        ts, tela, ctxt, rec = e["ts"], e["tela"], e["contexto"], e["recriar"]
+        if (isinstance(ts, bool) or not isinstance(ts, (int, float)) or not 0 <= time.time() - ts <= VALIDADE_RECAP
+                or not isinstance(tela, str) or not tela or tela.count("\n") >= 10 or len(tela) > 4000
+                or not isinstance(ctxt, str) or _u16(ctxt) > MAX_RECAP_CONTEXTO or not isinstance(rec, bool)
+                or any(category(c) in ("Cf", "Zl", "Zp", "Cs") or (category(c) == "Cc" and c != "\n") for c in tela)):
+            return None
+        return {"tela": tela, "contexto": ctxt, "recriar": rec}
+    except Exception:
+        return None
+
+
+def _lista_vazia(sid, env, home):
+    """True when the task folder of the new session has no task file (a loaded list means the tasks are already there)."""
+    if not (isinstance(sid, str) and ID_LISTA.fullmatch(sid)):
+        return False
+    try:
+        return not any(ARQ_TAREFA.fullmatch(e.name) for e in os.scandir(os.path.join(env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude"), "tasks", sid)))
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 def contexto(evento, texto):
@@ -1774,8 +1967,12 @@ def processar(d, cli, env, home, nt):
                 except OSError:
                     pass
     m = modo(cfg, env, modo_da_sessao(chave, pasta))
-    if evento == "SessionStart" and pasta_segura(pasta, False):
-        limpar(pasta, pasta == handoff_dir({}, env, home, nt))
+    if evento == "SessionStart":
+        base = base_aprendizado(env, home, nt)  # the recap files live here, never in a configured handoff_dir
+        if pasta_segura(base, False):
+            limpar(base, False)
+        if pasta_segura(pasta, False):
+            limpar(pasta, pasta == handoff_dir({}, env, home, nt))
     # the handoff Write is allowed in any mode: it only reaches this session's own handoff file
     if evento == "PreToolUse" and cli == "claude" and permite_passagem(d, pasta, env):
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
@@ -1784,6 +1981,10 @@ def processar(d, cli, env, home, nt):
     if tipo is False:
         return None, None
     t = Textos(escolher_lang(cfg["lang"], env, claude=idioma_do_claude(cli, d.get("cwd"), env, home)))
+    if evento == "SessionEnd":
+        if cli == "claude" and tipo is True and d.get("reason") == "clear":
+            recap_no_fim(d, cfg, env, home, nt, t, chave)
+        return None, None
     if texto == "relay learn":  # the explicit command is also available when host detection is inconclusive
         r = resumo_aprendizado(cfg, cli, env, home, nt, t).replace("sync_relay: ", "sync_relay learn: ", 1)
         # block+reason answers without a model turn; suppressOriginalPrompt drops the "Original prompt:" tail in Claude.
@@ -1844,18 +2045,27 @@ def processar(d, cli, env, home, nt):
             menu = t("decision_menu_codex") if cli == "codex" else t("decision_menu", tool="AskUserQuestion")
         pend = handoff_pendente(d, cli, pasta, env)
         mover = pend[1:] if pend else None
+        guardado = recap_guardado(chave, env, home, nt) if cli == "claude" else None  # consumed by any source, shown only on /clear
         try:
-            bloco, cortado, fallback, resumo, recap = "", False, "", "", ""
+            bloco, cortado, fallback, pre, resumo, recap = "", False, "", "", "", ""
             if pend:
                 texto, usada, _, _ = pend
                 resumo = resumo_da_passagem(texto)
                 recap = recap_da_passagem(texto, t)
                 if not resumo and texto.strip():
                     fallback = t("handoff_summary_fallback", max=MAX_HANDOFF_SUMMARY)
+                if cli == "codex" or not env.get("CLAUDE_CODE_TASK_LIST_ID"):  # a shared list is not recreated
+                    pre = t("handoff_tasks", tool="TaskCreate" if cli == "claude" else "update_plan")
                 bloco = t("handoff_injected", file=usada) + texto
                 cortado = _u16(bloco) > LIMITE_CONTEXTO
                 if cortado:  # one full path leaves more room for the preview
                     bloco = t("handoff_cut", file=usada).lstrip("\n")
+            elif guardado and d.get("source") == "clear" and cfg["recap"]:
+                recap = guardado["tela"]
+                if cfg["recap_context"] and guardado["contexto"]:
+                    bloco = guardado["contexto"]
+                    if guardado["recriar"] and not env.get("CLAUDE_CODE_TASK_LIST_ID") and _lista_vazia(d.get("session_id"), env, home):
+                        bloco += "\n" + t("recap_recreate")
             sobra = LIMITE_CONTEXTO - _u16(bloco)
             if sobra < 0:
                 raise ValueError("Handoff reference exceeds the context limit")
@@ -1867,6 +2077,10 @@ def processar(d, cli, env, home, nt):
             if custo_fallback > sobra:
                 fallback, custo_fallback = "", 0
             sobra -= custo_fallback
+            custo_pre = _u16(pre) + 2 if pre else 0  # the least important: it goes first when there is no room
+            if custo_pre > sobra:
+                pre, custo_pre = "", 0
+            sobra -= custo_pre
             if cortado:
                 previa = _cortar(texto, sobra - 2)
                 if previa:
@@ -1882,7 +2096,7 @@ def processar(d, cli, env, home, nt):
                     tab = (_cortar(tab, n).rpartition("\n")[0] + "\n" + corte).lstrip("\n") if n >= 0 else ""
             except UnicodeError:
                 tab = ""
-            partes = [x for x in (menu, tab, fallback, bloco) if x]
+            partes = [x for x in (menu, tab, fallback, pre, bloco) if x]
             if trava:  # for the USER only (systemMessage): the model is never told how to turn the lock off
                 ign = padroes_ignorados(cfg["read_commands"]) if cfg["allow_reads"] else []
                 extra = [t("lock_hint")] + ([t("pattern_ignored", pats=", ".join("`%s`" % p for p in ign))] if ign else [])

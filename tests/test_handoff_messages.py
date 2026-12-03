@@ -40,3 +40,13 @@ class EsperaDeSubagente(unittest.TestCase):
                 self.assertNotIn(frase, m["handoff_request"])
                 self.assertNotIn(frase, m["handoff_how_claude"])
                 self.assertIn(frase, m["handoff_how_codex"])
+
+
+class FraseDeRecriarTarefas(unittest.TestCase):
+    def test_handoff_tasks_nas_tres_linguas(self):
+        catalogues = Path(__file__).resolve().parent.parent / "plugins" / "sync_relay" / "messages"
+        for lang in ("en", "pt-BR", "es"):
+            m = json.loads((catalogues / f"{lang}.json").read_text("utf-8"))
+            with self.subTest(lang=lang):
+                self.assertIn("{tool}", m["handoff_tasks"])
+                self.assertLess(len(m["handoff_tasks"]), 260)
