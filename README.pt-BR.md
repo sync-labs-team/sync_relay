@@ -100,6 +100,16 @@ Para desligar a trava numa sessão, digite `/relay off` (ou só `relay off`). Se
 
 A sessão principal também pode rodar alguns comandos inofensivos (`git status`, `ls`, `cat` de arquivo pequeno...) e fazer `Read` de arquivo pequeno. Essa lista é só uma semente em `read_commands`: troque, acrescente ou esvazie com `[]`. Um repositório pode somar a dele com `.claude/sync_relay.json`. A única regra fixa: o comando inteiro tem de ser UM comando simples, sem `|`, `;`, `&`, redirecionamento, crase, `$`, quebra de linha, aspas, barra invertida nem curinga, e a primeira palavra de um padrão é literal. `cat`, `head` e `tail` só leem arquivo regular existente dentro do limite de tamanho. Detalhes: [docs/configuration.md](docs/configuration.md) (em inglês).
 
+### Ferramentas de tarefa no Claude Code
+
+Algumas sessões do Claude Code abrem sem as ferramentas de tarefa (`TaskCreate`, `TaskUpdate`): por exemplo, uma sessão comum de terminal num modelo mais novo. O recap do `/clear` lista as tarefas abertas da sessão que acabou, e o `continuar` as recria, então os dois dependem dessas ferramentas. Ligue-as no `~/.claude/settings.json` (dentro do bloco `env`, se você já tiver um) e abra uma sessão nova:
+
+```json
+{ "env": { "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1" } }
+```
+
+Sem elas o recap do `/clear` sem passagem mostra só o seu último pedido, e o modelo escreve os passos abertos como uma lista em texto em vez de tarefas.
+
 ## Como funciona
 
 ```mermaid

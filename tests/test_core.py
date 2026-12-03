@@ -1642,7 +1642,7 @@ class RecapSemPassagem(Limpo):
         cfg = {"recap_context": True}
         c = self.cx(self.ida_e_volta([self.u("fix X")], [self.tarefa(1, "Doing one", "in_progress"), self.tarefa(2, "Later two")], cfg=cfg))
         fim = c[c.index("</previous-session>"):]
-        for x in ("This line comes from sync_relay", "TaskUpdate"):
+        for x in ("This line comes from sync_relay", "TaskUpdate", "no task tool, write them as a text list"):
             self.assertIn(x, fim)
         shutil.rmtree(SB / ".claude" / "tasks", ignore_errors=True)
         c = self.cx(self.ida_e_volta([self.u("fix X")], [self.tarefa(1, "Done one", "completed")], cfg=cfg))
@@ -2034,11 +2034,11 @@ class RecapSemPassagem(Limpo):
         with tempfile.TemporaryDirectory() as tmp:  # b
             c = ctx(rodar("codex", {**SS, "transcript_path": rollout(tmp, "codex-tui")}, CLI))
         self.assertIn("first recreate the Next steps", c)
-        self.assertIn("(update_plan)", c)
+        self.assertIn("(update_plan, or a text list without it)", c)
         self.assertTrue(c.endswith(curta))
         self.escreve(curta)  # c
         c = ctx(rodar("claude", {**SS, "source": "clear"}, CLI))
-        self.assertIn("(TaskCreate)", c)
+        self.assertIn("(TaskCreate, or a text list without it)", c)  # sessions without task tools still get the steps
         self.escreve(curta)  # d
         c = ctx(rodar("claude", {**SS, "source": "clear"}, {**CLI, "CLAUDE_CODE_TASK_LIST_ID": "lista"}))
         self.assertNotIn("recreate the Next steps", c)

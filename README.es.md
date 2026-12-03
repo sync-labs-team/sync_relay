@@ -98,6 +98,16 @@ Para desactivar el bloqueo en una sesión, escribe `/relay off` (o solo `relay o
 
 La sesión principal también puede ejecutar algunos comandos inofensivos (`git status`, `ls`, `cat` de un archivo pequeño...) y hacer `Read` de un archivo pequeño. Esa lista es solo una semilla en `read_commands`: cámbiala, amplíala o vacíala con `[]`. Un repositorio puede sumar la suya con `.claude/sync_relay.json`. La única regla fija: el comando entero tiene que ser UN comando simple, sin `|`, `;`, `&`, redirección, comilla invertida, `$`, salto de línea, comillas, barra invertida ni comodín, y la primera palabra de un patrón es literal. `cat`, `head` y `tail` solo leen un archivo regular existente dentro del límite de tamaño. Detalles: [docs/configuration.md](docs/configuration.md) (en inglés).
 
+### Herramientas de tareas en Claude Code
+
+Algunas sesiones de Claude Code empiezan sin las herramientas de tareas (`TaskCreate`, `TaskUpdate`): por ejemplo, una sesión normal de terminal con un modelo más nuevo. El recap de `/clear` lista las tareas abiertas de la sesión que terminó, y `continuar` las recrea, así que los dos dependen de esas herramientas. Actívalas en `~/.claude/settings.json` (dentro del bloque `env`, si ya tienes uno) y abre una sesión nueva:
+
+```json
+{ "env": { "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1" } }
+```
+
+Sin ellas el recap de `/clear` sin relevo muestra solo tu última petición, y el modelo escribe los pasos abiertos como una lista de texto en vez de tareas.
+
 ## Cómo funciona
 
 ```mermaid

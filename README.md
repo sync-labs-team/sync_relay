@@ -100,6 +100,16 @@ To turn the lock off for one session, type `/relay off` (or just `relay off`). N
 
 The main session may also run a few harmless commands (`git status`, `ls`, `cat` of a small file...) and `Read` a small file. That list is only a seed in `read_commands`; replace it, extend it, or empty it with `[]`. A repository can add its own with `.claude/sync_relay.json`. The one fixed rule: the whole command must be ONE simple command, with no `|`, `;`, `&`, redirection, backtick, `$`, line break, quote, backslash or glob, and the first word of a pattern is literal. `cat`, `head` and `tail` only read an existing regular file within the size limit. Details: [docs/configuration.md](docs/configuration.md).
 
+### Task tools in Claude Code
+
+Some Claude Code sessions start without the task tools (`TaskCreate`, `TaskUpdate`): for example, a normal terminal session on a newer model. The `/clear` recap lists the open tasks of the session that ended, and `continue` recreates them, so both need those tools. Turn them on in `~/.claude/settings.json` (inside the `env` block if you already have one) and start a new session:
+
+```json
+{ "env": { "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1" } }
+```
+
+Without them the `/clear` recap without a handoff shows only your last request, and the model writes the open steps as a text list instead of tasks.
+
 ## How it works
 
 ```mermaid
