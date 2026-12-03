@@ -1378,6 +1378,41 @@ class RecapDaPassagem(Limpo):  # the SessionStart that consumes a handoff shows 
         m = self.msg("claude", "en", "```\n## Next steps\n- fake\n```\n## Current state\nReal\n## Next steps\n- real\n", self.OFF)
         self.assertEqual(m, "Recap: Real\nTo do:\n- real")
 
+    def test_cerca_so_fecha_com_a_mesma_cerca_sem_info_string(self):
+        for nome, texto in (
+            ("info string no meio nao fecha", "## Notes\n```markdown\n```python\n## Current state\nFake\n"),
+            ("til com info string nao fecha", "## Notes\n~~~\n~~~sh\n## Current state\nFake\n"),
+            ("cerca mais longa nao fecha com mais curta", "## Notes\n````\n```\n## Current state\nFake\n"),
+            ("outro caractere nao fecha", "## Notes\n```\n~~~\n## Current state\nFake\n"),
+        ):
+            with self.subTest(nome):
+                self.assertNotIn("Recap", self.msg("claude", "en", texto, self.OFF))
+        for nome, abre, fecha in (("espacos depois", "```", "```   "), ("mais longa", "```", "`````"),
+                                  ("til", "~~~", "~~~"), ("recuo de 3", "```", "   ```")):
+            with self.subTest(nome):
+                m = self.msg("claude", "en", "## Notes\n" + abre + "markdown\n## Current state\nFake\n" + fecha + "\n## Current state\nReal\n", self.OFF)
+                self.assertEqual(m, "Recap: Real")
+        # a backtick info string cannot hold a backtick: this line is inline code, not a fence
+        m = self.msg("claude", "en", "## Notes\n```code``` text\n## Current state\nReal\n", self.OFF)
+        self.assertEqual(m, "Recap: Real")
+
+    def test_negrito_nao_apaga_glob_nem_texto_tecnico(self):
+        for item, esperado in (
+            ("Use **/*.py,**/*.json", "Use **/*.py,**/*.json"),
+            ("Edit src/**/*.ts and **x**", "Edit src/**/*.ts and x"),
+            ("a/**foo** done", "a/**foo** done"),
+            ("**Feito (com evidência)**", "Feito (com evidência)"),
+            ("**Branch:** texto", "Branch: texto"),
+            ("**Evidência:** x", "Evidência: x"),
+            ("**`code`** stays", "**`code`** stays"),
+            ("2**3 and **x**", "2**3 and x"),
+            ("a**b**", "a**b**"),
+            ("__x__", "__x__"),
+        ):
+            with self.subTest(item=item):
+                m = self.msg("claude", "en", "## Next steps\n1. " + item + "\n", self.OFF)
+                self.assertEqual(m, "To do:\n- " + esperado)
+
     def test_negrito_sai_mas_asteriscos_soltos_ficam(self):
         m = self.msg("claude", "en", self.corpo("en", "**Bold** state", "- ok", "1. check 2**3 and **x**"), self.OFF)
         self.assertIn("Recap: Bold state", m)

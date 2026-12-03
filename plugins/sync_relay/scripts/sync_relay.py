@@ -1695,8 +1695,10 @@ RECAP_SECOES = {"estado": ("estado atual", "current state", "estado actual"),
 RECAP_MAX = {"estado": 2, "pend": 3, "prox": 5}  # 2 + 3 + 5 items + 2 list headers = 12 lines
 RECAP_ITEM = re.compile(r"^ {0,3}(?:[-*+]|[0-9]{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?(.+)$")
 RECAP_TITULO = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
-RECAP_CERCA = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-RECAP_NEGRITO = re.compile(r"(?<![\w*])\*\*(\S(?:.*?\S)?)\*\*")
+RECAP_CERCA = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+# Bold only when it is clearly a label: starts with a letter or digit, no * / \ or backtick inside, not glued to a path.
+# Anything else (a glob like **/*.py) keeps its **: a visible mark is fine, corrupting technical text is not.
+RECAP_NEGRITO = re.compile(r"(?<![\w*/\\])\*\*([^\W_](?:[^*/\\`]*[^\s*/\\`])?)\*\*")
 
 
 def recap_da_passagem(texto, t):
@@ -1707,10 +1709,11 @@ def recap_da_passagem(texto, t):
         for linha in texto.removeprefix("\ufeff").splitlines():
             c = RECAP_CERCA.match(linha)
             if cerca:  # inside a fenced code block: nothing is a title or an item
-                if c and c[1][0] == cerca[0] and len(c[1]) >= len(cerca):
+                # CommonMark: the closing fence is the same character, at least as long, with nothing but spaces after it
+                if c and c[1][0] == cerca[0] and len(c[1]) >= len(cerca) and not c[2].strip():
                     cerca = None
                 continue
-            if c:
+            if c and not (c[1][0] == "`" and "`" in c[2]):  # a backtick info string holds no backtick: that is inline code
                 cerca = c[1]
                 continue
             m = RECAP_TITULO.match(linha)
