@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (not published)
+## 0.3.0 (2026-12-04)
 
 Adjusted to the new autocompact of Claude Code (2.1.334)
 - The compaction point `C` is the window minus 33k, which also corrects the 200K models (167k, not 200k). The window is `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else `modelSettings.<model>.autoCompactWindow` (what `/autocompact` saves; `"auto"` is the default), else `autoCompactWindow`, else 400k on a 1M model (the `auto` window; nothing saved, as after "Apply (all models)", is the same) or 200k. An explicit 1M ("Keep 1M") is respected. The old assumption of 967k made the automatic switch land after the compaction.

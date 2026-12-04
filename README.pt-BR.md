@@ -2,7 +2,7 @@
 
 [English](README.md) | Português | [Español](README.es.md)
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (validação pendente)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(valida%C3%A7%C3%A3o%20pendente)-lightgrey)
+![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (validação pendente)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(valida%C3%A7%C3%A3o%20pendente)-lightgrey)
 
 Mantém a sessão principal só na orquestração, manda o trabalho para subagentes e passa uma sessão longa para uma nova, com um arquivo de passagem, antes de o contexto ficar caro.
 

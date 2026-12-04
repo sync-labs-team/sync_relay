@@ -2,7 +2,7 @@
 
 [English](README.md) | [Português](README.pt-BR.md) | Español
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (validación pendiente)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(validaci%C3%B3n%20pendiente)-lightgrey)
+![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue) ![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational) ![CLI: Claude Code | Codex (validación pendiente)](https://img.shields.io/badge/CLI-Claude%20Code%20%7C%20Codex%20(validaci%C3%B3n%20pendiente)-lightgrey)
 
 Mantiene la sesión principal solo en la orquestación, envía el trabajo a subagentes y pasa una sesión larga a una nueva, con un archivo de relevo, antes de que el contexto salga caro.
 
