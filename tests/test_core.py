@@ -36,7 +36,7 @@ CHAVES = ["reminder", "denied", "routing_header", "decision_menu", "decision_men
           "handoff_summary_fallback", "stop_warning", "report_too_long", "detect_failed",
           "handoff_dir_unusable", "routing_cut", "mode_off", "mode_remind", "mode_on", "repo_released", "alias_warn", "sub_wait", "long_command", "mode_ack", "mode_failed", "lock_hint", "pattern_ignored",
           "recap_count_todo", "recap_count_pending_one", "recap_count_pending_many", "recap_previous", "recap_partial", "recap_last_request", "recap_last_reply", "recap_more", "recap_resume",
-          "recap_task_in_progress", "recap_done_one", "recap_done_many", "recap_open_one", "recap_open_many", "recap_injected", "recap_recreate", "handoff_tasks", "origin_learned", "learn_done", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
+          "recap_task_in_progress", "recap_done_one", "recap_done_many", "recap_open_one", "recap_open_many", "recap_injected", "recap_recreate", "handoff_tasks", "origin_learned", "learn_done", "learn_floor", "learn_cost", "learn_cost_none", "learn_cost_zero", "learn_cold", "learn_off", "learn_partial", "learn_late", "learn_late_no_limit", "learn_busy"]
 
 spec = importlib.util.spec_from_file_location("relay", SCRIPT)
 relay = importlib.util.module_from_spec(spec)
@@ -3300,6 +3300,17 @@ class Agregador(unittest.TestCase):
         barato = relay.ponto_aprendido(self.chain(True, pf=[500.0] * 5, sf=10000.0, nf=10))  # cheaper than normal: never negative
         self.assertEqual(barato["xpost"], 0)
 
+    def test_xpost_zero_medido_em_continuacoes_nao_e_ausencia_de_amostra(self):
+        estados = []
+        for i in range(8):
+            t = T0 + i * 100000
+            mae = ler_tudo("claude", [lin_claude(j, 83000 + j * 10000, t=t) for j in range(10)])
+            filha = ler_tudo("claude", [lin_claude(j, 83000 + j * 1000, ent=100, t=t + 60) for j in range(10)])
+            mae["proj"] = filha["proj"] = "p%07d" % i
+            estados += [mae, filha]
+        r = relay.ponto_aprendido(estados)
+        self.assertEqual((r["xpost"], r["nx"]), (0, 8))
+
     def test_estado_incompleto_ou_ignorado_nao_conta(self):
         a = self.ss()
         a[0]["ok"] = False
@@ -3461,33 +3472,64 @@ class Vetores02(unittest.TestCase):
 
 
 class Aviso(AprendeBase):  # T18: the Stop warning uses the learned D and says where it came from
-    def aprendido(self, d=100000, n=23):
+    def aprendido(self, d=160000, n=23):
         BASE.mkdir(parents=True, exist_ok=True)
         (BASE / "learned.json").write_text(json.dumps({"v": relay.VERSAO_APRENDIDO, "em": 1, "claude": {"d": d, "n": n, "fonte": "aprendido"}}), "utf-8")
 
     def test_t18_aviso_usa_o_aprendido_e_diz_a_origem(self):
         with tempfile.TemporaryDirectory() as t:
-            tr = transcript_claude(t, "a", [10000, 120000])  # +110k: under the 150k default, over the learned 100k
-            self.assertIsNone(rodar("claude", {**STOP, "transcript_path": tr}, CLI))
+            tr = modelo_claude(t, "a", [10000, 180000], "claude-opus-4-7")  # +170k: over learned 160k
+            baixo = modelo_claude(t, "b", [10000, 165000], "claude-opus-4-7")  # +155k, above the default but not learned D
+            self.assertIsNotNone(rodar("claude", {**STOP, "transcript_path": baixo}, CLI))
             self.aprendido()
+            self.assertIsNone(rodar("claude", {**STOP, "transcript_path": baixo}, CLI))
             msg = rodar("claude", {**STOP, "transcript_path": tr}, CLI)["systemMessage"]
-            self.assertIn("switch point (110k, learned from 23 sessions)", msg)
+            self.assertIn("switch point (170k, learned from 23 sessions)", msg)
             pt = rodar("claude", {**STOP, "transcript_path": tr}, {**CLI, "LANG": "pt_BR.UTF-8"})["systemMessage"]
             self.assertIn("23 sess", pt)
-            self.assertIsNone(rodar("claude", {**STOP, "transcript_path": tr}, CLI, {"adaptive": False}))
-            self.assertIsNone(rodar("claude", {**STOP, "transcript_path": tr}, CLI, {"threshold_tokens": 150000}))  # written wins
+            self.assertIsNotNone(rodar("claude", {**STOP, "transcript_path": baixo}, CLI, {"adaptive": False}))
+            self.assertIsNotNone(rodar("claude", {**STOP, "transcript_path": baixo}, CLI, {"threshold_tokens": 150000}))  # written wins
             (BASE / "learned.json").write_text("{broken", "utf-8")
-            self.assertIsNone(rodar("claude", {**STOP, "transcript_path": tr}, CLI))
+            self.assertIsNotNone(rodar("claude", {**STOP, "transcript_path": baixo}, CLI))
 
     def test_aviso_do_codex_tambem(self):
         with tempfile.TemporaryDirectory() as t:
             BASE.mkdir(parents=True, exist_ok=True)
-            (BASE / "learned.json").write_text(json.dumps({"v": relay.VERSAO_APRENDIDO, "em": 1, "codex": {"d": 100000, "n": 9, "fonte": "aprendido"}}), "utf-8")
-            alto = rollout(t, "codex-tui", 200000, primeiro=90000)  # +110k
+            (BASE / "learned.json").write_text(json.dumps({"v": relay.VERSAO_APRENDIDO, "em": 1, "codex": {"d": 160000, "n": 9, "fonte": "aprendido"}}), "utf-8")
+            alto = rollout(t, "codex-tui", 260000, primeiro=90000)  # +170k
             self.assertIn("learned from 9 sessions", rodar("codex", {**STOP, "transcript_path": alto}, {"LANG": "en_US.UTF-8"})["systemMessage"])
+
+    def test_ponto_aprendido_40k_respeita_minimo_nos_dois_clis(self):
+        entrada = {"d": 40000, "n": 54, "fonte": "aprendido", "xpost": 0, "nx": 17}
+        BASE.mkdir(parents=True, exist_ok=True)
+        (BASE / "learned.json").write_text(json.dumps({"v": relay.VERSAO_APRENDIDO, "claude": entrada, "codex": entrada}), "utf-8")
+        with tempfile.TemporaryDirectory() as t:
+            for cli in ("claude", "codex"):
+                with self.subTest(cli=cli):
+                    def stop(total, cfg=None):
+                        tr = modelo_claude(t, "low", [83000, total], "claude-opus-4-7") if cli == "claude" else rollout(t, "codex-tui", total, primeiro=83000)
+                        return rodar(cli, {**STOP, "transcript_path": tr}, CLI, cfg)
+                    self.assertIsNone(stop(123000))
+                    self.assertIsNone(stop(232999))
+                    self.assertIn("learned 40k; minimum D 150k; override: threshold_tokens", stop(233000)["systemMessage"])
+                    self.assertIsNotNone(stop(123000, {"threshold_tokens": 40000}))
+
+    def test_minimo_aprendido_nao_anula_teto(self):
+        self.aprendido(40000)
+        with tempfile.TemporaryDirectory() as t:
+            for total, avisa in ((139599, False), (139600, True)):
+                tr = modelo_claude(t, "capped", [30000, total], "claude-sonnet-4-6")
+                self.assertEqual(rodar("claude", {**STOP, "transcript_path": tr}, CLI) is not None, avisa)
 
 
 class Comando(AprendeBase):
+    def test_learn_explica_minimo_e_zero_medido(self):
+        res = {"fonte": "aprendido", "n": 54, "d": 40000, "xpost": 0, "nx": 17}
+        with mock.patch.object(relay, "aprender_com_trava", return_value={"res": res, "restantes": 0}):
+            msg = relay.resumo_aprendizado(relay.mesclar(None), "claude", SBENV, str(SB), NT, relay.Textos("en"))
+        self.assertIn("learned 40k; minimum D 150k; override: threshold_tokens", msg)
+        self.assertIn("no positive median excess fresh-input cost", msg)
+
     def test_t9_relay_learn_bloqueia_so_sessao_elegivel(self):
         with tempfile.TemporaryDirectory() as t:
             inicio = {**UPS, "prompt": "relay learn"}

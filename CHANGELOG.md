@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Guard the learned switch point at 150,000 tokens of growth to avoid premature handoffs in long-running sessions (issue #2). Previously learned estimates are guarded too; `threshold_tokens`, the mod's session override and the auto-compaction cap retain their precedence. Keep the raw estimate for diagnostics and explain the guard in status, the status line and learn output. Distinguish a measured zero continuation-cost proxy from a missing sample.
+
 ## 0.3.0 (2026-12-04)
 
 Adjusted to the new autocompact of Claude Code (2.1.334)

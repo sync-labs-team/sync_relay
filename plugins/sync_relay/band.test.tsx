@@ -1241,7 +1241,7 @@ const vectors = {
     ]
   },
   "adaptive_cases": {
-    "_comment": "v0.3. learned_valid: contents of learned.json for a CLI -> the D (growth above the floor) it gives, or null when ignored; valid = JSON object with v the integer 2 (not a string or boolean), an entry named after the CLI with d a positive integer (JSON integer, no fraction) up to 10000000 (integrity only: the learned point has no range) and n an integer >= 8. precedence: D = SYNC_RELAY_THRESHOLD (band, one session; already parsed, null = unset) > threshold_tokens written in the config (valid, null = absent) > valid learned entry (only when adaptive is not false) > 150000; origin: env, config, learned, default. learned_path: where learned.json lives: the folder that holds the handoffs folder, then learned.json (the stats folder sits beside it). config_threshold: threshold_tokens as written in config.json -> the D the core and the band both take, or null when ignored; any positive whole number counts, with no range (the band's 5k-900k is only for its env var). A whole number written with a zero fraction (140000.0) is an integer, in learned.json too.",
+    "_comment": "v0.3. learned_valid: contents of learned.json for a CLI -> the raw estimate (growth above the floor) it gives, or null when ignored; valid = JSON object with v the integer 2 (not a string or boolean), an entry named after the CLI with d a positive integer (JSON integer, no fraction) up to 10000000 (integrity only: raw learned estimate) and n an integer >= 8. precedence: D = SYNC_RELAY_THRESHOLD (band, one session; already parsed, null = unset) > threshold_tokens written in the config (valid, null = absent) > valid learned entry raised to at least 150000 (only when adaptive is not false) > 150000; origin: env, config, learned, default. learned_path: where learned.json lives: the folder that holds the handoffs folder, then learned.json (the stats folder sits beside it). config_threshold: threshold_tokens as written in config.json -> the D the core and the band both take, or null when ignored; any positive whole number counts, with no range (the band's 5k-900k is only for its env var). A whole number written with a zero fraction (140000.0) is an integer, in learned.json too.",
     "learned_valid": [
       {
         "name": "stale_v1_threshold",
@@ -1416,7 +1416,7 @@ const vectors = {
         "learned": "{\"v\":2,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
         "cli": "claude",
         "adaptive": true,
-        "d": 140000,
+        "d": 150000,
         "origin": "learned"
       },
       {
@@ -1467,6 +1467,46 @@ const vectors = {
         "cli": "claude",
         "adaptive": false,
         "d": 80000,
+        "origin": "env"
+      },
+      {
+        "name": "legacy_40k_raised_to_150k",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": "{\"v\":2,\"em\":1,\"claude\":{\"d\":40000,\"n\":54,\"fonte\":\"aprendido\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 150000,
+        "origin": "learned"
+      },
+      {
+        "name": "learned_above_floor",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": "{\"v\":2,\"em\":1,\"claude\":{\"d\":200000,\"n\":54,\"fonte\":\"aprendido\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 200000,
+        "origin": "learned"
+      },
+      {
+        "name": "explicit_lower_than_floor",
+        "env_band": null,
+        "config_threshold": 40000,
+        "learned": "{\"v\":2,\"em\":1,\"claude\":{\"d\":40000,\"n\":54,\"fonte\":\"aprendido\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 40000,
+        "origin": "config"
+      },
+      {
+        "name": "env_lower_than_floor",
+        "env_band": 40000,
+        "config_threshold": null,
+        "learned": "{\"v\":2,\"em\":1,\"claude\":{\"d\":40000,\"n\":54,\"fonte\":\"aprendido\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 40000,
         "origin": "env"
       }
     ],
@@ -4447,26 +4487,53 @@ test('learned.json path equals the shared vectors', () => {
   expect(arquivoAprendido(false, {}, null)).toBeNull()
 })
 
-test('the learned D drives the band: +101k shows at learned 100k, +99k does not', async ($, on) => {
-  expect(await botaoEm($, on, null, APRENDIDO(100_000), 99_000)).toBeUndefined()
+test('the learned D above the minimum drives the band: +201k shows at learned 200k, +199k does not', async ($, on) => {
+  expect(await botaoEm($, on, null, APRENDIDO(200_000), 199_000)).toBeUndefined()
 })
 test('the learned D drives the band (above it)', async ($, on) => {
-  expect(await botaoEm($, on, null, APRENDIDO(100_000), 101_000)).toBe('Switch session')
+  expect(await botaoEm($, on, null, APRENDIDO(200_000), 201_000)).toBe('Switch session')
+})
+test('legacy learned 40k does not trigger the band at +40k', async ($, on) => {
+  expect(await botaoEm($, on, null, APRENDIDO(40_000), 40_000)).toBeUndefined()
+})
+test('legacy learned 40k triggers the band at +150k', async ($, on) => {
+  expect(await botaoEm($, on, null, APRENDIDO(40_000), 150_000)).toBe('Switch session')
+})
+test('compaction still caps a guarded learned point', async ($, on) => {
+  const tokens = { v: 30_000 }
+  await cfgScene($, on, ENV_EN, null, tokens, undefined, { learned: APRENDIDO(40_000), modelo: 'claude-sonnet-4-6', janela: 200_000 })
+  tokens.v = 139_599
+  await $.turn.complete(TURNO)
+  expect(await botaoTrocar($)).toBeUndefined()
+  tokens.v = 139_600
+  await $.turn.complete(TURNO)
+  expect(await botaoTrocar($)).toBe('Switch session')
+})
+test('status line explains the raised learned threshold even before reaching it', async ($, on) => {
+  const s = comStatus(on)
+  const tokens = { v: 30_000 }
+  await cfgScene($, on, ENV_EN, null, tokens, undefined, { learned: APRENDIDO(40_000), modelo: 'claude-opus-4-7' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.turn.complete(TURNO)
+  tokens.v = 70_000
+  await $.turn.complete(TURNO)
+  expect(s.ultimo()).toContain('40k of 150k')
+  expect(s.ultimo()).toContain('learned 40k; minimum D 150k; override: threshold_tokens')
 })
 test('config threshold_tokens written beats the learned D', async ($, on) => {
-  expect(await botaoEm($, on, '{"threshold_tokens":120000}', APRENDIDO(100_000), 110_000)).toBeUndefined()
+  expect(await botaoEm($, on, '{"threshold_tokens":120000}', APRENDIDO(40_000), 120_000)).toBe('Switch session')
 })
 test('"adaptive": false ignores learned.json (back to 150k)', async ($, on) => {
-  expect(await botaoEm($, on, '{"adaptive":false}', APRENDIDO(100_000), 110_000)).toBeUndefined()
+  expect(await botaoEm($, on, '{"adaptive":false}', APRENDIDO(200_000), 151_000)).toBe('Switch session')
 })
 test('SYNC_RELAY_THRESHOLD beats the learned D', async ($, on) => {
   const tokens = { v: 30_000 }
-  await cfgScene($, on, { ...ENV_EN, SYNC_RELAY_THRESHOLD: '200k' }, null, tokens, undefined, { learned: APRENDIDO(100_000), modelo: 'claude-opus-4-7' })
+  await cfgScene($, on, { ...ENV_EN, SYNC_RELAY_THRESHOLD: '200k' }, null, tokens, undefined, { learned: APRENDIDO(300_000), modelo: 'claude-opus-4-7' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true }) // the env override is read at session.start
   await $.turn.complete(TURNO)
-  tokens.v = 140_000
+  tokens.v = 240_000
   await $.turn.complete(TURNO)
-  expect(await botaoTrocar($)).toBeUndefined()
+  expect(await botaoTrocar($)).toBe('Switch session')
 })
 
 test('B5 learned.json missing or broken: 150k, no error', async ($, on) => {
@@ -4483,27 +4550,33 @@ async function statusDe($: any, on: any, cfg: string | null, learned: string | u
 }
 
 test('B4 /relay status says where D came from: learned (with the measured handoff cost)', async ($, on) => {
-  const t = await statusDe($, on, null, APRENDIDO(110_000))
-  expect(t).toContain('switch at 140k = floor 30k + 110k (learned from 23 sessions; compaction at 367k: model default)')
-  expect(t).toContain(' · handoff cost measured: +12k of input in the first turns over 5 handoffs (+3.5 reads per handoff)')
+  const t = await statusDe($, on, null, APRENDIDO(160_000))
+  expect(t).toContain('switch at 190k = floor 30k + 160k (learned from 23 sessions; compaction at 367k: model default)')
+  expect(t).toContain(' · handoff cost: median excess fresh-input cost of +12000 base-price input token equivalents in the first five responses after opening, over 5 continuations (+3.5 reads per continuation)')
+})
+test('status distinguishes a guarded low estimate and measured zero cost', async ($, on) => {
+  const t = await statusDe($, on, null, APRENDIDO(40_000, { nx: 17, xpost: 0 }))
+  expect(t).toContain('switch at 180k = floor 30k + 150k')
+  expect(t).toContain('learned 40k; minimum D 150k; override: threshold_tokens')
+  expect(t).toContain('no positive median excess fresh-input cost measured over 17 continuations')
 })
 test('B4 status: learned without any handoff in the history says it is not counted', async ($, on) => {
   const t = await statusDe($, on, null, APRENDIDO(110_000, { nx: 0, xpost: 0 }))
-  expect(t).toContain('handoff cost: no handoff in your history yet, so it is not counted')
+  expect(t).toContain('handoff cost: no continuation with enough responses to measure')
 })
 test('B4 status: default while learning, fixed when adaptive is off, and config', async ($, on) => {
   expect(await statusDe($, on, null, undefined)).toContain('(150k default, still learning: no growth level has 8 sessions yet; compaction')
 })
 test('B4 status: adaptive off', async ($, on) => {
-  expect(await statusDe($, on, '{"adaptive":false}', APRENDIDO(110_000))).toContain('(150k fixed: "adaptive" is false; compaction')
+  expect(await statusDe($, on, '{"adaptive":false}', APRENDIDO(160_000))).toContain('(150k fixed: "adaptive" is false; compaction')
 })
 test('B4 status: threshold_tokens in the config', async ($, on) => {
-  expect(await statusDe($, on, '{"threshold_tokens":100000}', APRENDIDO(110_000))).toContain('(threshold_tokens in the config; compaction')
+  expect(await statusDe($, on, '{"threshold_tokens":100000}', APRENDIDO(160_000))).toContain('(threshold_tokens in the config; compaction')
 })
 test('B4 status (pt-BR) learned', async ($, on) => {
-  const t = await statusDe($, on, null, APRENDIDO(110_000), { ...ENV_EN, SYNC_RELAY_LANG: 'pt-BR' })
-  expect(t).toContain('troca em 140k = piso 30k + 110k (aprendido de 23 sessões; compactação em 367k: padrão do modelo)')
-  expect(t).toContain('custo da passagem medido: +12k de entrada nos primeiros turnos em 5 passagens')
+  const t = await statusDe($, on, null, APRENDIDO(160_000), { ...ENV_EN, SYNC_RELAY_LANG: 'pt-BR' })
+  expect(t).toContain('troca em 190k = piso 30k + 160k (aprendido de 23 sessões; compactação em 367k: padrão do modelo)')
+  expect(t).toContain('custo da passagem: mediana de +12000 tokens equivalentes ao preço-base de entrada no custo extra de entrada nova nas cinco primeiras respostas após a abertura, em 5 continuações')
 })
 
 test('/relay learn sends the message "relay learn" (the core hook answers it)', async ($, on) => {

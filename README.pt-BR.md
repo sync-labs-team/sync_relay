@@ -76,7 +76,7 @@ A partir da versão 0.3.0, a nova sessão mostra duas ou três linhas curtas ap�
 
 ### Ponto de troca calculado com base no histórico
 
-O plugin usa as contagens de tokens das transcrições locais para estimar em que ponto vale a pena trocar de sessão. O ponto de troca é limitado a um valor abaixo do limiar de compactação automática: `piso + min(D, 0.8 x (C - piso))`. No Claude Code com o mod, o banner sugere a troca nesse ponto. Com o modo automático ligado (`/relay auto`), a troca ocorre sem intervenção do usuário.
+O plugin usa as contagens de tokens das transcrições locais para estimar em que ponto vale a pena trocar de sessão. Se você não definir `threshold_tokens`, o plugin aplica um mínimo de 150.000 tokens de crescimento ao valor estimado. O ponto de troca é limitado a um valor abaixo do limiar de compactação automática: `piso + min(D, 0.8 x (C - piso))`. No Claude Code com o mod, o banner sugere a troca nesse ponto. Com o modo automático ligado (`/relay auto`), a troca ocorre sem intervenção do usuário.
 
 <img src="docs/assets/banner.png" alt="O banner exibido após atingir o ponto de troca, com Switch session, Later e o botão de troca automática; a linha de estado mostra sync-relay: auto off · 9k of 5k, com um limiar de teste de 5k" width="100%" />
 
@@ -228,7 +228,7 @@ Cada repositório pode definir os comandos permitidos em `.claude/sync_relay.jso
 | Chave | Valor padrão | O que faz |
 |---|---|---|
 | `mode` | `enforce` | `enforce` bloqueia ferramentas de trabalho na sessão principal; `remind` apenas emite lembretes; `off` desativa os dois. |
-| `threshold_tokens` | estimado (150000 até haver histórico) | Crescimento fixo que dispara a troca. Quando definido na configuração, tem prioridade sobre o valor aprendido. |
+| `threshold_tokens` | estimado (no mínimo 150000) | Crescimento fixo que dispara a troca. Quando definido na configuração, tem prioridade sobre o valor aprendido. |
 | `adaptive` | `true` | Estima o ponto de troca a partir das contagens numéricas das suas transcrições, apenas localmente. |
 | `auto` | `false` | Inicia a sessão com a troca automática ligada (Claude Code). |
 | `lang` | `auto` | `auto`, `en`, `pt-BR` ou `es`. `auto` usa a chave `language` do Claude Code ou, na ausência dela, o idioma do sistema. |

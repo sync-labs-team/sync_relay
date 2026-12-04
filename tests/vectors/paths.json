@@ -1228,7 +1228,7 @@
     ]
   },
   "adaptive_cases": {
-    "_comment": "v0.3. learned_valid: contents of learned.json for a CLI -> the D (growth above the floor) it gives, or null when ignored; valid = JSON object with v the integer 2 (not a string or boolean), an entry named after the CLI with d a positive integer (JSON integer, no fraction) up to 10000000 (integrity only: the learned point has no range) and n an integer >= 8. precedence: D = SYNC_RELAY_THRESHOLD (band, one session; already parsed, null = unset) > threshold_tokens written in the config (valid, null = absent) > valid learned entry (only when adaptive is not false) > 150000; origin: env, config, learned, default. learned_path: where learned.json lives: the folder that holds the handoffs folder, then learned.json (the stats folder sits beside it). config_threshold: threshold_tokens as written in config.json -> the D the core and the band both take, or null when ignored; any positive whole number counts, with no range (the band's 5k-900k is only for its env var). A whole number written with a zero fraction (140000.0) is an integer, in learned.json too.",
+    "_comment": "v0.3. learned_valid: contents of learned.json for a CLI -> the raw estimate (growth above the floor) it gives, or null when ignored; valid = JSON object with v the integer 2 (not a string or boolean), an entry named after the CLI with d a positive integer (JSON integer, no fraction) up to 10000000 (integrity only: raw learned estimate) and n an integer >= 8. precedence: D = SYNC_RELAY_THRESHOLD (band, one session; already parsed, null = unset) > threshold_tokens written in the config (valid, null = absent) > valid learned entry raised to at least 150000 (only when adaptive is not false) > 150000; origin: env, config, learned, default. learned_path: where learned.json lives: the folder that holds the handoffs folder, then learned.json (the stats folder sits beside it). config_threshold: threshold_tokens as written in config.json -> the D the core and the band both take, or null when ignored; any positive whole number counts, with no range (the band's 5k-900k is only for its env var). A whole number written with a zero fraction (140000.0) is an integer, in learned.json too.",
     "learned_valid": [
       {
         "name": "stale_v1_threshold",
@@ -1403,7 +1403,7 @@
         "learned": "{\"v\":2,\"em\":1,\"claude\":{\"d\":140000,\"n\":23,\"fonte\":\"aprendido\"},\"codex\":{\"d\":90000,\"n\":9,\"fonte\":\"tarde\"}}",
         "cli": "claude",
         "adaptive": true,
-        "d": 140000,
+        "d": 150000,
         "origin": "learned"
       },
       {
@@ -1454,6 +1454,46 @@
         "cli": "claude",
         "adaptive": false,
         "d": 80000,
+        "origin": "env"
+      },
+      {
+        "name": "legacy_40k_raised_to_150k",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": "{\"v\":2,\"em\":1,\"claude\":{\"d\":40000,\"n\":54,\"fonte\":\"aprendido\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 150000,
+        "origin": "learned"
+      },
+      {
+        "name": "learned_above_floor",
+        "env_band": null,
+        "config_threshold": null,
+        "learned": "{\"v\":2,\"em\":1,\"claude\":{\"d\":200000,\"n\":54,\"fonte\":\"aprendido\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 200000,
+        "origin": "learned"
+      },
+      {
+        "name": "explicit_lower_than_floor",
+        "env_band": null,
+        "config_threshold": 40000,
+        "learned": "{\"v\":2,\"em\":1,\"claude\":{\"d\":40000,\"n\":54,\"fonte\":\"aprendido\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 40000,
+        "origin": "config"
+      },
+      {
+        "name": "env_lower_than_floor",
+        "env_band": 40000,
+        "config_threshold": null,
+        "learned": "{\"v\":2,\"em\":1,\"claude\":{\"d\":40000,\"n\":54,\"fonte\":\"aprendido\"}}",
+        "cli": "claude",
+        "adaptive": true,
+        "d": 40000,
         "origin": "env"
       }
     ],

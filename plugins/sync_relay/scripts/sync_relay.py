@@ -13,7 +13,7 @@ The main interactive session only orchestrates; work goes to subagents. Standard
   files older than 7 days.
 - Stop: warns at the switch point, floor + min(D, 0.8 x (C - floor)): C = the CLI's auto-compaction point (see compactacao);
   D = `threshold_tokens` if written, else the point learned from the person's own transcripts (`adaptive`, on by default;
-  see "learned switch point"), else 150k; not while a subagent runs. SessionStart (main interactive session) learns a bit
+  see "learned switch point"; minimum 150k when learned), else 150k; not while a subagent runs. SessionStart (main interactive session) learns a bit
   more of the history after it answers; the message `relay learn` or `python3 sync_relay.py learn` learns all of it.
 - SubagentStop: asks once for a shorter report when it passes `report_max_chars`. Holds a subagent (block, at most 2x) while a
   shell or monitor background task still runs.
@@ -997,7 +997,7 @@ def troca_da_sessao(d, cli, cfg, env, home, piso, nt=os.name == "nt"):
 # D (growth above the floor at which switching pays) is learned from the person's own transcripts. Numbers only (tokens, ids,
 # timestamps, tool names), kept in a local folder beside the handoffs folder; nothing leaves the machine. The model of cost,
 # in units of the base input price of the model that answered: docs/how-it-works.md.
-GRADE = tuple(range(10_000, 900_001, 10_000))  # resolution of the search, not a range for the result: the only cap is physical (ponto_de_troca)
+GRADE = tuple(range(10_000, 900_001, 10_000))  # resolution of the cost estimate; the applied D is guarded separately (escolher_limiar)
 MIN_SESSOES = 8  # sessions that reached a growth level before it counts
 H_TOK, K_H, O_H, SAIDA = 3000, 2, 2500, 5  # assumptions: handoff size, turns the handoff turn re-reads, its output tokens, output/input price
 K_POS = 5  # first turns of a new session after the opening one: measured against that session's own normal rhythm
@@ -1009,7 +1009,7 @@ ORCAMENTO_GANCHO_S = 5  # `relay learn` runs inside a hook with a 10 s limit: ha
 ORCAMENTO_S = 20.0  # time one learner child may take; nobody waits for it (it runs detached, after the hook answered)
 TRAVA_S = 120  # a learner lock older than this is a dead child (ORCAMENTO_S plus the file being read): take it over
 LEITURAS = ("Read", "Grep", "Glob")
-MAX_D = 10_000_000  # integrity of learned.json only: the learned point has no range
+MAX_D = 10_000_000  # integrity of learned.json only: the raw estimate retains its full range
 VERSAO_STATS = 4  # older aggregates include savings on fixed input
 VERSAO_APRENDIDO = 2
 
@@ -1047,14 +1047,14 @@ def validar_aprendido(texto, cli):
 
 
 def escolher_limiar(env_band, escrito, aprendido, adaptive):
-    """(D, origin): band env var (one session) > threshold_tokens written in the config > learned entry (adaptive on) > 150000.
+    """(D, origin): band env var (one session) > threshold_tokens written in the config > learned entry (adaptive on, at least 150000) > 150000.
     The band repeats this rule."""
     if env_band:
         return env_band, "env"
     if escrito:
         return escrito, "config"
     if adaptive and aprendido:
-        return aprendido["d"], "learned"
+        return max(aprendido["d"], PADRAO["threshold_tokens"]), "learned"
     return PADRAO["threshold_tokens"], "default"
 
 
@@ -1272,7 +1272,7 @@ def ponto_aprendido(estados):
     level: cold, the caller uses the rule of v0.1.1). d = the smallest growth Y (above the floor) where, for the sessions that got there,
     the 25th percentile of input savings after crossing (including sessions that continued them) covers S(Y).
     S(Y) = K_H kappa (P + Y) + SAIDA O_H + E0 + X, X = measured cost of the first turns after
-    a handoff. No Y pays: 'tarde', d = the end of the grid (the cap before compaction decides). No range of its own."""
+    a handoff. No Y pays: 'tarde', d = the end of the grid (the cap before compaction decides). The raw estimate is kept for diagnostics; escolher_limiar guards the applied D."""
     ss = [e for e in estados if e.get("ok") and not e.get("ign") and e["n"] >= 3]
     nk = sum(e["nk"] for e in ss)
     if not ss or not nk:
@@ -1486,7 +1486,15 @@ def resumo_aprendizado(cfg, cli, env, home, nt, t):
         sem_limite = cli == "codex" and not limite_codex(env, home)  # no C: troca_da_sessao falls back to the default D
         txt = t("learn_late_no_limit" if sem_limite else "learn_late", n=res["n"])
     else:
-        txt = t("learn_done", d=res["d"] // 1000, n=res["n"], x=res["xpost"] // 1000, nx=res["nx"])
+        txt = t("learn_done", d=res["d"] // 1000, n=res["n"])
+        if res["d"] < PADRAO["threshold_tokens"]:
+            txt += " " + t("learn_floor", d=res["d"] // 1000, minimum=PADRAO["threshold_tokens"] // 1000) + "."
+        if res["nx"] == 0:
+            txt += " " + t("learn_cost_none")
+        elif res["xpost"] == 0:
+            txt += " " + t("learn_cost_zero", nx=res["nx"])
+        else:
+            txt += " " + t("learn_cost", x=res["xpost"], nx=res["nx"])
     return txt + (" " + t("learn_partial", left=r["restantes"]) if r.get("restantes") else "")
 
 
@@ -1506,9 +1514,9 @@ def aprender_no_terminal(args, env, home, nt):
         elif not res:
             sys.stdout.write("%s: source=cold transcripts=%d left=%d\n" % (cli, r["total"], r["restantes"]))
         else:
-            sys.stdout.write("%s: d=%d n=%d source=%s kappa=%s e0=%d xpost=%d handoffs=%d sessions=%d transcripts=%d left=%d\n" % (
+            sys.stdout.write("%s: d=%d n=%d source=%s kappa=%s e0=%d xpost=%d handoffs=%d sessions=%d transcripts=%d left=%d guarded_d=%d\n" % (
                 cli, res["d"], res["n"], "learned" if res["fonte"] == "aprendido" else "late", res["kappa"], res["e0"], res["xpost"],
-                res["nx"], res["sess"], r["total"], r["restantes"]))
+                res["nx"], res["sess"], r["total"], r["restantes"], max(res["d"], PADRAO["threshold_tokens"])))
     sys.stdout.flush()
 
 
@@ -2342,8 +2350,11 @@ def processar(d, cli, env, home, nt):
         if n and piso is not None:
             troca, origem, aprendido = troca_da_sessao(d, cli, cfg, env, home, piso, nt)
             if n >= troca and avisar_stop_uma_vez(d, pasta):  # once per session: later Stops were silent noise
+                origin = t("origin_learned", n=aprendido["n"]) if origem == "learned" else ""
+                if origem == "learned" and aprendido["d"] < PADRAO["threshold_tokens"]:
+                    origin += "; " + t("learn_floor", d=aprendido["d"] // 1000, minimum=PADRAO["threshold_tokens"] // 1000)
                 return {"systemMessage": t("stop_warning", total=n // 1000, extra=(n - piso) // 1000, limit=troca // 1000,
-                                           origin=t("origin_learned", n=aprendido["n"]) if origem == "learned" else "")}, None
+                                           origin=origin)}, None
     if evento == "SubagentStop" and lembra and not d.get("stop_hook_active"):
         # Claude Code sends every Bash over ~180 s to the background; the subagent would end and its result never come back
         tarefas = d.get("background_tasks") if isinstance(d.get("background_tasks"), list) else []

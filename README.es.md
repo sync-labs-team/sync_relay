@@ -76,7 +76,7 @@ Desde la versión 0.3.0, después de `/clear` la nueva sesión muestra dos o tre
 
 ### Punto de cambio basado en tu historial
 
-El plugin consulta la cantidad de tokens de tus transcripciones locales y determina en qué punto conviene cambiar de sesión. El punto de cambio se limita a un valor inferior al umbral de compactación automática: `piso + min(D, 0.8 x (C - piso))`. En Claude Code con el mod, la barra de aviso propone el cambio al llegar a ese punto y, si el modo automático está activado (`/relay auto`), cambia de sesión sin intervención del usuario.
+El plugin consulta la cantidad de tokens de tus transcripciones locales y determina en qué punto conviene cambiar de sesión. Si no especificas `threshold_tokens`, el plugin aplica un mínimo de 150.000 tokens de crecimiento al valor estimado. El punto de cambio se limita a un valor inferior al umbral de compactación automática: `piso + min(D, 0.8 x (C - piso))`. En Claude Code con el mod, la barra de aviso propone el cambio al llegar a ese punto y, si el modo automático está activado (`/relay auto`), cambia de sesión sin intervención del usuario.
 
 <img src="docs/assets/banner.png" alt="Barra de aviso al superar el punto de cambio, con Switch session, Later y el botón de cambio automático; la línea de estado dice sync-relay: auto off · 9k of 5k, con un umbral de prueba de 5k" width="100%" />
 
@@ -228,7 +228,7 @@ Un repositorio puede autorizar sus propios comandos en `.claude/sync_relay.json`
 | Clave | Por defecto | Qué hace |
 |---|---|---|
 | `mode` | `enforce` | `enforce` bloquea las herramientas de trabajo en la sesión principal, `remind` solo muestra recordatorios, `off` no hace ninguna de las dos cosas. |
-| `threshold_tokens` | calculado a partir del historial (150000 mientras no lo haya) | Incremento fijo del contexto que activa el cambio. Si lo especificas, tiene prioridad sobre el valor calculado. |
+| `threshold_tokens` | calculado a partir del historial (al menos 150000) | Incremento fijo del contexto que activa el cambio. Si lo especificas, tiene prioridad sobre el valor calculado. |
 | `adaptive` | `true` | Calcula el punto de cambio a partir de tus transcripciones (solo datos numéricos, procesados localmente). |
 | `auto` | `false` | Inicia la sesión con el cambio automático activado (Claude Code). |
 | `lang` | `auto` | `auto`, `en`, `pt-BR` o `es`. Con `auto`, se usa el ajuste `language` de Claude Code o, en su defecto, el del sistema. |

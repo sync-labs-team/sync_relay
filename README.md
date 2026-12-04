@@ -80,7 +80,7 @@ New in 0.3.0. After `/clear`, the new session displays a recap in two or three s
 
 ### A switch point learned from your history
 
-The plugin reads token counts from your local transcripts to estimate when switching sessions pays off. The switch point is capped below the auto-compaction threshold: `floor + min(D, 0.8 x (C - floor))`. The Claude Code mod displays a banner offering to switch at that point, or switches automatically when auto mode is enabled (`/relay auto`).
+The plugin reads token counts from your local transcripts to estimate when switching sessions pays off. Unless you explicitly set `threshold_tokens`, the plugin applies a minimum of 150,000 tokens of growth to the learned estimate. The switch point is capped below the auto-compaction threshold: `floor + min(D, 0.8 x (C - floor))`. The Claude Code mod displays a banner offering to switch at that point, or switches automatically when auto mode is enabled (`/relay auto`).
 
 <img src="docs/assets/banner.png" alt="The banner after reaching the switch point, with Switch session, Later and the auto button; the status line reads sync-relay: auto off · 9k of 5k, with a 5k test threshold" width="100%" />
 
@@ -236,7 +236,7 @@ A repository can allow specific commands in `.claude/sync_relay.json`. Each entr
 | Key | Default | What it does |
 |---|---|---|
 | `mode` | `enforce` | `enforce` blocks work tools in the main session; `remind` issues reminders only; `off` does neither. |
-| `threshold_tokens` | learned (150000 until there is history) | Fixed amount of context growth that triggers the switch; when set, it overrides the learned value. |
+| `threshold_tokens` | learned (at least 150000) | Fixed amount of context growth that triggers the switch; when set, it overrides the learned value. |
 | `adaptive` | `true` | Learn the switch point from your own transcripts (only numerical data, processed locally). |
 | `auto` | `false` | Enable automatic switching at session start (Claude Code). |
 | `lang` | `auto` | `auto`, `en`, `pt-BR` or `es`. `auto` follows Claude Code's `language` setting, falling back to the system language. |

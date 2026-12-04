@@ -29,7 +29,7 @@ const recapTela = atom({ plugin: 'sync-relay', key: 'recap' } as const, null as 
 
 // D of the switch rule (tokens above the session baseline, capped at 80% of the way to compaction: see pontoDeTroca).
 // Precedence (tests/vectors/paths.json, adaptive_cases): SYNC_RELAY_THRESHOLD (one session) > config `threshold_tokens`
-// > the point the core learned from this person's transcripts (learned.json, config `adaptive`, on by default) > this default.
+// > the point the core learned from this person's transcripts (learned.json, `adaptive`, on by default, never below 150k) > this default.
 export const LIMIAR_ACIMA = 150_000
 const LIMIAR_MIN = 5_000
 const LIMIAR_MAX = 900_000
@@ -248,7 +248,7 @@ export function arquivoLang(windows: boolean, env: Env, home: string | null): st
 
 export type Aprendido = { d: number; n: number; fonte?: string; xpost?: number; nx?: number; xr?: number }
 export type OrigemD = { origem: 'env' | 'config' | 'learned' | 'default'; adaptive: boolean; aprendido: Aprendido | null }
-const D_MAX = 10_000_000 // integrity of learned.json only: the learned point has no range of its own
+const D_MAX = 10_000_000 // integrity of learned.json only: the raw estimate retains its full range
 const MIN_SESSOES = 8
 const VERSAO_APRENDIDO = 2
 
@@ -279,11 +279,11 @@ export function aprendidoPrecisaRefazer(txt: string | null, agoraMs: number): bo
   }
 }
 
-/** D and where it came from: env (band, one session) > threshold_tokens written > learned entry (adaptive on) > 150000. */
+/** D and where it came from: env (band, one session) > threshold_tokens written > learned entry (adaptive on, at least 150000) > 150000. */
 export function escolherLimiar(envBand: number | null | undefined, escrito: number | undefined, aprendido: Aprendido | null, adaptive: boolean): { d: number; origem: OrigemD['origem'] } {
   if (envBand) return { d: envBand, origem: 'env' }
   if (escrito) return { d: escrito, origem: 'config' }
-  if (adaptive && aprendido) return { d: aprendido.d, origem: 'learned' }
+  if (adaptive && aprendido) return { d: Math.max(aprendido.d, LIMIAR_ACIMA), origem: 'learned' }
   return { d: LIMIAR_ACIMA, origem: 'default' }
 }
 
@@ -536,14 +536,16 @@ export const MSG = {
     statusSwitchCapped: 'switch at {0}k = floor {1}k + {2}k ({5}80% of the way to compaction at {3}k: {4})',
     statusMeasuring: 'switch point: measuring (after the first reply)',
     origLearned: 'learned from {0} sessions',
+    learnedFloor: 'learned {0}k; minimum D {1}k; override: threshold_tokens',
     origLate: 'learned from {0} sessions: switching never paid off in your history, so only the guard before compaction applies',
     origLearning: '150k default, still learning: no growth level has 8 sessions yet',
     origFixed: '150k fixed: "adaptive" is false',
     origConfig: 'threshold_tokens in the config',
     thresholdWins: 'threshold_tokens in the config ({0}k) sets the switch point, so the learned one does not apply: delete it from the config to use the learned value.',
     origBandEnv: 'SYNC_RELAY_THRESHOLD',
-    learnedInfo: 'handoff cost measured: +{0}k of input in the first turns over {1} handoffs (+{2} reads per handoff)',
-    learnedInfoNone: 'handoff cost: no handoff in your history yet, so it is not counted',
+    learnedInfo: 'handoff cost: median excess fresh-input cost of +{0} base-price input token equivalents in the first five responses after opening, over {1} continuations (+{2} reads per continuation)',
+    learnedInfoZero: 'handoff cost: no positive median excess fresh-input cost measured over {0} continuations (+{1} reads per continuation)',
+    learnedInfoNone: 'handoff cost: no continuation with enough responses to measure; no extra cost counted',
     learnStarted: 'Reading your history: the result arrives as a message. /relay status shows the number.',
     statusTokens: '{0}k tokens',
     on: 'on',
@@ -617,14 +619,16 @@ export const MSG = {
     statusSwitchCapped: 'troca em {0}k = piso {1}k + {2}k ({5}80% do caminho até a compactação em {3}k: {4})',
     statusMeasuring: 'ponto de troca: medindo (depois da primeira resposta)',
     origLearned: 'aprendido de {0} sessões',
+    learnedFloor: 'aprendido {0}k; D mínimo {1}k; ajuste: threshold_tokens',
     origLate: 'aprendido de {0} sessões: trocar nunca compensou no seu histórico, então vale só o limite antes da compactação',
     origLearning: 'padrão de 150k, ainda aprendendo: nenhum nível de crescimento tem 8 sessões',
     origFixed: 'fixo em 150k: "adaptive" é false',
     origConfig: 'threshold_tokens do config',
     thresholdWins: 'threshold_tokens no config ({0}k) define o ponto de troca, então o aprendido não vale: apague-o do config para usar o aprendido.',
     origBandEnv: 'SYNC_RELAY_THRESHOLD',
-    learnedInfo: 'custo da passagem medido: +{0}k de entrada nos primeiros turnos em {1} passagens (+{2} leituras por passagem)',
-    learnedInfoNone: 'custo da passagem: nenhuma passagem no seu histórico ainda, então não entra na conta',
+    learnedInfo: 'custo da passagem: mediana de +{0} tokens equivalentes ao preço-base de entrada no custo extra de entrada nova nas cinco primeiras respostas após a abertura, em {1} continuações (+{2} leituras por continuação)',
+    learnedInfoZero: 'custo da passagem: nenhuma mediana positiva de custo extra de entrada nova medida em {0} continuações (+{1} leituras por continuação)',
+    learnedInfoNone: 'custo da passagem: nenhuma continuação com respostas suficientes para medir; nenhum custo extra entra na conta',
     learnStarted: 'Lendo seu histórico: o resultado chega como mensagem. /relay status mostra o número.',
     statusTokens: '{0}k tokens',
     on: 'ligado',
@@ -698,14 +702,16 @@ export const MSG = {
     statusSwitchCapped: 'cambio en {0}k = base {1}k + {2}k ({5}80% del camino hasta la compactación en {3}k: {4})',
     statusMeasuring: 'punto de cambio: midiendo (después de la primera respuesta)',
     origLearned: 'aprendido de {0} sesiones',
+    learnedFloor: 'aprendido {0}k; D mínimo {1}k; ajuste: threshold_tokens',
     origLate: 'aprendido de {0} sesiones: cambiar nunca valió la pena en tu historial, así que solo vale el límite antes de la compactación',
     origLearning: 'predeterminado de 150k, aún aprendiendo: ningún nivel de crecimiento tiene 8 sesiones',
     origFixed: 'fijo en 150k: "adaptive" es false',
     origConfig: 'threshold_tokens de la configuración',
     thresholdWins: 'threshold_tokens en la configuración ({0}k) define el punto de cambio, así que el aprendido no vale: bórralo de la configuración para usar el aprendido.',
     origBandEnv: 'SYNC_RELAY_THRESHOLD',
-    learnedInfo: 'costo del relevo medido: +{0}k de entrada en los primeros turnos en {1} relevos (+{2} lecturas por relevo)',
-    learnedInfoNone: 'costo del relevo: aún no hay ningún relevo en tu historial, así que no entra en la cuenta',
+    learnedInfo: 'costo del relevo: mediana de +{0} tokens equivalentes al precio base de entrada en el costo extra de entrada nueva en las cinco primeras respuestas tras la apertura, en {1} continuaciones (+{2} lecturas por continuación)',
+    learnedInfoZero: 'costo del relevo: ninguna mediana positiva de costo extra de entrada nueva medida en {0} continuaciones (+{1} lecturas por continuación)',
+    learnedInfoNone: 'costo del relevo: ninguna continuación con suficientes respuestas para medir; no se cuenta ningún costo extra',
     learnStarted: 'Leyendo tu historial: el resultado llega como mensaje. /relay status muestra el número.',
     statusTokens: '{0}k tokens',
     on: 'activado',
@@ -940,6 +946,13 @@ async function atualizarLimiar($: Engine, dado?: Ambiente | null): Promise<numbe
   return d
 }
 
+/** The raw estimate is retained for diagnostics; only the selected learned D is raised to the default. */
+function avisoMinimo(od: OrigemD | null): string {
+  return od?.origem === 'learned' && od.aprendido && od.aprendido.d < LIMIAR_ACIMA
+    ? tx('learnedFloor', Math.floor(od.aprendido.d / 1000), LIMIAR_ACIMA / 1000)
+    : ''
+}
+
 /** Where D came from, in words, for `/relay status` ("learned from 23 sessions; "). Empty when nothing is known yet. */
 function textoOrigem(od: OrigemD | null): string {
   if (od === null) return ''
@@ -971,14 +984,18 @@ async function textoStatus($: Engine): Promise<string> {
     troca = tx(c !== null && t - pi < lim ? 'statusSwitchCapped' : 'statusSwitch', k(t), k(pi), k(t - pi), c === null ? 0 : k(c), origem, textoOrigem(od))
   }
   const a = od?.origem === 'learned' ? od.aprendido : null
-  const medido = a === null ? '' : ` · ${(a.nx ?? 0) > 0 ? tx('learnedInfo', Math.round((a.xpost ?? 0) / 1000), a.nx ?? 0, a.xr ?? 0) : tx('learnedInfoNone')}`
-  return tx('status', `${modo} (${origemModo})`, ligado ? tx('on') : tx('off'), n === null ? tx('measuring') : tx('statusTokens', k(n)), troca, pasta ?? '-', tx(botao ? 'buttonVisible' : 'buttonHiddenWord')) + medido
+  const guardado = avisoMinimo(od)
+  const medido = a === null ? '' : ` · ${(a.nx ?? 0) > 0 && a.xpost !== undefined
+    ? a.xpost === 0 ? tx('learnedInfoZero', a.nx ?? 0, a.xr ?? 0) : tx('learnedInfo', a.xpost, a.nx ?? 0, a.xr ?? 0)
+    : tx('learnedInfoNone')}`
+  return tx('status', `${modo} (${origemModo})`, ligado ? tx('on') : tx('off'), n === null ? tx('measuring') : tx('statusTokens', k(n)), troca, pasta ?? '-', tx(botao ? 'buttonVisible' : 'buttonHiddenWord')) + (guardado ? ' · ' + guardado : '') + medido
 }
 
 /** Linha de status fixa ($.ui.status: uma por plugin, ao lado da statusLine do usuario): auto, quanto falta, ou trocando. */
 async function indicar($: Engine): Promise<void> {
   if (!(await read($, interativo))) return
-  const [f, ligado, n, pi, lim, comp] = await Promise.all([read($, fase), read($, auto), read($, tokens), read($, piso), read($, limiar), read($, compact)])
+  const [f, ligado, n, pi, lim, comp, od] = await Promise.all([read($, fase), read($, auto), read($, tokens), read($, piso), read($, limiar), read($, compact), read($, origemD)])
+  const guardado = f === 'ocioso' ? avisoMinimo(od) : ''
   // The status text always shows (also with the button hidden); first number: growth above the floor, second: distance to the switch point above the floor.
   $.ui.status(
     tx(
@@ -989,7 +1006,7 @@ async function indicar($: Engine): Promise<void> {
         : n === null || pi === null
           ? tx('measuring')
           : tx('statusProgress', Math.round((n - pi) / 1000), kt(pontoDeTroca(pi, lim, comp?.c ?? null) - pi).slice(0, -1)),
-    ),
+    ) + (guardado ? ' · ' + guardado : ''),
   )
 }
 
