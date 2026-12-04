@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 434" width="880" height="434" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">sync_relay: one session hands over to a fresh one (condensed demo)</title>
+<desc id="d">Condensed demonstration. A main Claude Code session tries to read a file and sync_relay denies it, so the work goes to a subagent. With the automatic switch on (/relay auto), the status line counts toward the switch point (142k of 150k above the session floor); past it, the band counts down 15 seconds, writes the handoff and opens a new session by itself. The new session shows a three-line recap: the handoff summary, the counts of next steps and pending items, and the lock notice. The sync_relay lines are the plugin&#x27;s own English messages (sync_relay 0.3.0); the request, the file name and the summary text are illustrative.</desc>
+<style>
+text{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;fill:#F2F2F2;white-space:pre}
+.win{fill:#111111;stroke:#2B2B2B}.pane{fill:#181818}.cover{fill:#181818;transform-box:fill-box;transform-origin:right;transform:scaleX(0)}
+.label{fill:#8C8C8C;font-size:11px;letter-spacing:.04em}.title{fill:#8C8C8C;font-size:12px}
+.p{fill:#E84524}.g{fill:#5FBF6A}.a{fill:#E84524}.d{fill:#A8A8A8}
+.cursor{fill:#F2F2F2;animation:blink 1s steps(2,start) infinite}
+@keyframes blink{to{visibility:hidden}}
+@keyframes t1{0%,3.44%{transform:scaleX(1);animation-timing-function:steps(40,end)}10.00%,100%{transform:scaleX(0)}}@keyframes s2_5{0%,2.5%{opacity:0}3.30%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s13_0{0%,13.0%{opacity:0}13.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s16_0{0%,16.0%{opacity:0}16.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s16_6{0%,16.6%{opacity:0}17.40%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s23_0{0%,23.0%{opacity:0}23.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s31_0{0%,31.0%{opacity:0}31.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s38_0{0%,38.0%{opacity:0}38.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s44_0{0%,44.0%{opacity:0}44.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s51_0{0%,51.0%{opacity:0}51.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s59_0{0%,59.0%{opacity:0}59.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes wait{0%,51.5%{opacity:0}52%,58.5%{opacity:1}59%,100%{opacity:0}}@keyframes s63_0{0%,63.0%{opacity:0}63.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s66_5{0%,66.5%{opacity:0}67.30%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s70_0{0%,70.0%{opacity:0}70.80%,96%{opacity:1}99%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.cursor{display:none}}
+</style>
+<rect class="win" x="0.5" y="0.5" width="879" height="433" rx="10"/>
+<circle cx="22" cy="20" r="5" fill="#3A3A3A"/><circle cx="40" cy="20" r="5" fill="#3A3A3A"/><circle cx="58" cy="20" r="5" fill="#E84524"/>
+<text class="title" x="440.0" y="24" text-anchor="middle">sync_relay 0.3.0 · a long session hands over to a fresh one</text>
+<rect class="pane" x="12" y="44" width="856" height="132" rx="6"/>
+<text class="label" x="24" y="63">main session · Claude Code</text>
+<g style="animation:s2_5 18.0s linear infinite"><text x="24" y="88"><tspan class="p">› </tspan>fix the login redirect and run the tests</text><rect class="cover" x="39.8" y="74" width="324.0" height="19" style="animation:t1 18.0s linear infinite"/></g>
+<g style="animation:s13_0 18.0s linear infinite"><text x="24" y="107" xml:space="preserve"><tspan class="d">  Read src/auth.ts</tspan></text></g>
+<g style="animation:s16_0 18.0s linear infinite"><text x="24" y="126" xml:space="preserve"><tspan class="a">  sync_relay:</tspan> the main session only orchestrates and this tool is work. Delegate it</text></g>
+<g style="animation:s16_6 18.0s linear infinite"><text x="24" y="145" xml:space="preserve">  to a subagent (Claude: Agent; Codex: spawn_agent) using the delegation table.</text></g>
+<g style="animation:s23_0 18.0s linear infinite"><text x="24" y="164" xml:space="preserve"><tspan class="g">  Agent</tspan><tspan class="d"> look up, read, search · report back</tspan></text></g>
+<rect class="pane" x="12" y="186" width="856" height="132" rx="6"/>
+<text class="label" x="24" y="205">status line and band · automatic switch on (/relay auto)</text>
+<g style="animation:s31_0 18.0s linear infinite"><text x="24" y="230" xml:space="preserve"><tspan class="d">sync-relay: auto on · 142k of 150k</tspan></text></g>
+<g style="animation:s38_0 18.0s linear infinite"><text x="24" y="249" xml:space="preserve"><tspan class="a">Context at 181k tokens (+151k above the start of the session): past the switch point.</tspan></text></g>
+<g style="animation:s44_0 18.0s linear infinite"><text x="24" y="268" xml:space="preserve">Automatic switch in 15 s · Cancel to stop</text></g>
+<g style="animation:s51_0 18.0s linear infinite"><text x="24" y="287" xml:space="preserve"><tspan class="d">Writing the handoff to open the new session...</tspan></text></g>
+<g style="animation:s59_0 18.0s linear infinite"><text x="24" y="306" xml:space="preserve"><tspan class="g">Handoff saved; new session opened.</tspan></text></g>
+<g style="animation:wait 18.0s linear infinite"><rect class="cursor" x="395" y="274" width="8" height="16"/></g>
+<rect class="pane" x="12" y="328" width="856" height="94" rx="6"/>
+<text class="label" x="24" y="347">new session · opened by the switch (the mod runs /clear itself)</text>
+<g style="animation:s63_0 18.0s linear infinite"><text x="24" y="372" xml:space="preserve">Handoff summary: login redirect fixed in src/auth.ts; tests passed</text></g>
+<g style="animation:s66_5 18.0s linear infinite"><text x="24" y="391" xml:space="preserve">2 to do · 1 pending · say &quot;continue&quot; to resume</text></g>
+<g style="animation:s70_0 18.0s linear infinite"><text x="24" y="410" xml:space="preserve"><tspan class="d">🔒 relay on (not a sandbox) · /relay off disables for this session only</tspan></text></g>
+</svg>
